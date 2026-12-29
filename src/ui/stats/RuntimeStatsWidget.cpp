@@ -1,0 +1,423 @@
+#include "include/ui/stats/RuntimeStatsWidget.h"
+
+#include "include/api/RPC.h"
+#include "include/engine/EngineHost.h"
+#include "include/engine/connection/ConnectionManager.h"
+#include "include/engine/supervisor/CoreSupervisor.h"
+#include "include/engine/tests/TestRunner.h"
+#include "include/configs/sub/GroupUpdater.hpp"
+#include "include/stats/traffic/TrafficLooper.hpp"
+#include "include/database/DatabaseManager.h"
+#include "include/database/ProfilesRepo.h"
+#include "include/database/RoutesRepo.h"
+#include "include/database/SettingsRepo.h"
+#include "include/global/RunningProfiles.hpp"
+#include "include/global/Utils.hpp"
+#include "include/global/ExitLookup.hpp"
+#include "include/ui/setting/ThemeManager.hpp"
+#include "include/ui/utils/GuiUtils.hpp"
+#include "include/ui/utils/ItemViewFit.h"
+#include "include/ui/utils/ServiceCheckHtml.h"
+#include "include/ui/utils/ServiceIcons.h"
+#include "include/ui/widget/LiveChart.h"
+
+#include <QBrush>
+#include <QColor>
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
+#include <QMouseEvent>
+#include <QHeaderView>
+#include <QItemSelectionModel>
+#include <QPointer>
+#include <QStringList>
+#include <QPushButton>
+#include <QTableWidget>
+#include <QTimer>
+
+#include <algorithm>
+#include <limits>
+
+#include <unistd.h>
+
+namespace {
+    const QColor kRuntimeThroneColor = Stats::kStatsAccentColor;
+    const QColor kRuntimeCoreColor = Stats::kStatsHealthyColor;
+
+    QString runtimeProcessName(const QColor &color, const QString &name, const QString &privilege) {
+        const QString text = privilege.isEmpty() ? name : QStringLiteral("%1 (%2)").arg(name, privilege);
+        return QStringLiteral("<span style=\"color:%1\">●</span> %2").arg(color.name(), text.toHtmlEscaped());
+    }
+
+    QString runtimeThronePrivilege() {
+        return ::geteuid() == 0 ? QStringLiteral("root") : QString();
+    }
+
+    QString runtimeCorePrivilege() {
+        const auto report = Configs::KnownCapabilities();
+        if (!report || !report->privileged) return {};
+        // A Linux core can hold the Tun capabilities as the user; only a root one may run the kill switch.
+        return report->killSwitch.value_or(true) ? QStringLiteral("root") : RuntimeStatsWidget::tr("capabilities");
+    }
+
+    QString runningConfigName() {
+        auto *engine = Engine::host();
+        const auto running = engine != nullptr ? engine->connection()->runningSnapshot() : nullptr;
+        if (running == nullptr || running->outbound == nullptr) return {};
+        return running->outbound->DisplayTypeAndName();
+    }
+
+    std::shared_ptr<Configs::Profile> runningProfile() {
+        auto *engine = Engine::host();
+        const auto running = engine != nullptr ? engine->connection()->runningSnapshot() : nullptr;
+        if (running == nullptr) return nullptr;
+        // The repo's copy is the one a finished service check writes to.
+        const auto stored = Configs::dataManager->profilesRepo->GetProfile(running->id);
+        return stored != nullptr ? stored : running;
+    }
+
+    QString formatCpu(const Sys::ProcessMetrics::Sample& s) {
+        return s.ok ? QString::number(s.cpuPercent, 'f', 1) + QStringLiteral("%") : QStringLiteral("—");
+    }
+
+    QString formatRam(const Sys::ProcessMetrics::Sample& s) {
+        return s.ok ? ReadableSize(s.rssBytes) : QStringLiteral("—");
+    }
+
+    // The provider the exit lookup asks, or empty while the lookup is off.
+    QString runtimeExitLookupProvider() {
+        const auto* settings = Configs::dataManager->settingsRepo.get();
+        if (!settings->exit_country_lookup) return {};
+        return settings->exit_lookup_provider.isEmpty() ? Configs_network::ExitLookupAutoId : settings->exit_lookup_provider;
+    }
+}
+
+RuntimeStatsWidget::RuntimeStatsWidget(QWidget* parent) : QWidget(parent), ui(new Ui::RuntimeStatsWidget) {
+    ui->setupUi(this);
+
+    ui->rootGrid->setColumnStretch(0, 1);
+    ui->rootGrid->setRowStretch(0, 1);
+    ui->processLayout->setStretch(1, 1);
+    // Without this the slack spreads over the label columns too, stranding each value far from its caption.
+    for (const int valueColumn : {1, 3, 5}) ui->formRunning->setColumnStretch(valueColumn, 1);
+
+    const QList<LiveChartRow> processRows{
+        LiveChartRow{QStringLiteral("throne"), QStringLiteral("ShaNN"), {}, kRuntimeThroneColor, 0, true},
+        LiveChartRow{QStringLiteral("core"), tr("Core"), {}, kRuntimeCoreColor, 0, false},
+    };
+    cpuChart_ = new LiveChart(LiveChartOptions::sparkline(tr("CPU"), LiveChartAxis::percent()), this);
+    ramChart_ = new LiveChart(LiveChartOptions::sparkline(tr("RAM"), LiveChartAxis::bytes()), this);
+    for (auto *chart : {cpuChart_, ramChart_}) {
+        chart->setMinimumHeight(100);
+        chart->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        chart->setRows(processRows);
+        ui->chartsRow->addWidget(chart);
+    }
+    ui->labelThroneName->setText(runtimeProcessName(kRuntimeThroneColor, QStringLiteral("ShaNN"), runtimeThronePrivilege()));
+    ui->labelCoreName->setText(runtimeProcessName(kRuntimeCoreColor, tr("Core"), {}));
+    // A lookup service's answer: as AutoText a tag in it would render as HTML.
+    ui->vOutIp->setTextFormat(Qt::PlainText);
+    ui->vCountry->setTextFormat(Qt::PlainText);
+    ui->vRoute->setTextFormat(Qt::PlainText);
+    ui->vCfgName->setTextFormat(Qt::PlainText);
+    ui->vCfgName->installEventFilter(this);
+    // Rich text built by ServiceCheckHtml::ipKind, which escapes everything it did not write itself.
+    ui->vServices->setTextFormat(Qt::RichText);
+    ui->vServices->setWordWrap(true);
+    serviceStrip_ = new ServiceIconStrip(this);
+    serviceStrip_->hide();
+    ui->servicesLayout->insertWidget(0, serviceStrip_);
+    ui->vServiceChecked->setTextFormat(Qt::PlainText);
+    connect(ui->btnServiceCheck, &QPushButton::clicked, this, [this] {
+        auto *engine = Engine::host();
+        if (engine == nullptr) return;
+        serviceChecking_->store(true);
+        engine->tests()->runCurrentServiceCheck([checking = serviceChecking_] { checking->store(false); });
+        refreshServices();
+    });
+    ui->btnInspectConfig->setEnabled(false);
+    connect(ui->btnInspectConfig, &QPushButton::clicked, this, [this] {
+        InspectLastXrayConfig(this);
+    });
+
+    timer_ = new QTimer(this);
+    timer_->setInterval(1000);
+    connect(timer_, &QTimer::timeout, this, [this]() { refreshLive(); });
+}
+
+RuntimeStatsWidget::~RuntimeStatsWidget() {
+    delete ui;
+}
+
+// A splitter collapses a pane by moving it off-screen, never by hiding it, so isVisible() alone still reads true.
+bool RuntimeStatsWidget::panelActive() const {
+    return isVisible() && !window()->isMinimized() && !visibleRegion().isEmpty();
+}
+
+void RuntimeStatsWidget::showEvent(QShowEvent *event) {
+    QWidget::showEvent(event);
+    // A hidden gap would turn the next CPU delta into an average over that gap.
+    metrics_.reset();
+    // The panel outlives a visit now, so the egress snapshot has to go stale with it; lastProbeSecs_ still rate-limits.
+    egressSnapshotDone_ = false;
+    timer_->start();
+    refreshLive();
+}
+
+void RuntimeStatsWidget::hideEvent(QHideEvent *event) {
+    QWidget::hideEvent(event);
+    timer_->stop();
+}
+
+bool RuntimeStatsWidget::eventFilter(QObject *watched, QEvent *event) {
+    if (watched == ui->vCfgName) {
+        const auto type = event->type();
+        if (type == QEvent::Enter || type == QEvent::Leave) {
+            QFont font = ui->vCfgName->font();
+            font.setUnderline(type == QEvent::Enter && !runningConfigName().isEmpty());
+            ui->vCfgName->setFont(font);
+        } else if (type == QEvent::MouseButtonRelease) {
+            const auto *mouse = static_cast<QMouseEvent *>(event);
+            if (mouse->button() == Qt::LeftButton && ui->vCfgName->rect().contains(mouse->position().toPoint())
+                && !runningConfigName().isEmpty()) {
+                emit runningProfileRequested();
+                return true;
+            }
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void RuntimeStatsWidget::refreshServices() {
+    auto *engine = Engine::host();
+    const auto running = runningProfile();
+    const auto items = running != nullptr ? ServiceCheckHtml::items(*running) : QList<ServiceIcons::Item>();
+    serviceStrip_->setItems(items);
+    serviceStrip_->setVisible(!items.isEmpty());
+    const QString failure = running != nullptr ? ServiceCheckHtml::failure(*running) : QString();
+    if (!failure.isEmpty()) {
+        ui->vServices->setText(QStringLiteral("<span style=\"color:%1; font-weight:600\">%2</span>")
+                                   .arg(themeManager()->tokens.danger.name(), QObject::tr("Failed").toHtmlEscaped()));
+    } else {
+        const QString kind = running != nullptr ? ServiceCheckHtml::ipKind(*running, true) : QString();
+        ui->vServices->setText(kind.isEmpty() && items.isEmpty() ? QStringLiteral("—") : kind);
+    }
+    ui->vServices->setToolTip(failure);
+
+    QString checked;
+    const qint64 checkedAt = running != nullptr ? running->ServiceCheckedAt() : 0;
+    if (serviceChecking_->load()) {
+        checked = tr("Checking…");
+    } else if (checkedAt > 0) {
+        const qint64 age = qMax<qint64>(0, QDateTime::currentSecsSinceEpoch() - checkedAt);
+        if (age < 60) checked = tr("Checked just now");
+        else checked = tr("Checked %1 ago").arg(age < 3600    ? QStringLiteral("%1m").arg(age / 60)
+                                                : age < 86400 ? QStringLiteral("%1h").arg(age / 3600)
+                                                              : QStringLiteral("%1d").arg(age / 86400));
+    }
+    ui->vServiceChecked->setText(checked);
+    ui->vServiceChecked->setVisible(!checked.isEmpty());
+
+    ui->btnServiceCheck->setEnabled(running != nullptr && engine != nullptr && !engine->tests()->isRunning());
+}
+
+void RuntimeStatsWidget::refreshLive() {
+    if (!panelActive()) return;
+    auto *engine = Engine::host();
+
+    const auto selfSample = metrics_.sample(QCoreApplication::applicationPid());
+    ui->vThroneRam->setText(formatRam(selfSample));
+    ui->vThroneCpu->setText(formatCpu(selfSample));
+
+    const qint64 corePid = engine != nullptr ? engine->supervisor()->corePid() : 0;
+    const auto coreSample = corePid > 0 ? metrics_.sample(corePid) : Sys::ProcessMetrics::Sample{};
+    ui->vCoreRam->setText(formatRam(coreSample));
+    ui->vCoreCpu->setText(formatCpu(coreSample));
+    // The core's report comes in after each start; a restarted core can hold other rights.
+    ui->labelCoreName->setText(runtimeProcessName(kRuntimeCoreColor, tr("Core"), corePid > 0 ? runtimeCorePrivilege() : QString()));
+
+    const auto cpu = [](const Sys::ProcessMetrics::Sample &s) {
+        return s.ok && s.cpuValid ? s.cpuPercent : std::numeric_limits<double>::quiet_NaN();
+    };
+    const auto ram = [](const Sys::ProcessMetrics::Sample &s) {
+        return s.ok ? static_cast<double>(s.rssBytes) : std::numeric_limits<double>::quiet_NaN();
+    };
+    const qint64 sampledAt = MonotonicMs();
+    cpuChart_->addPoint(sampledAt, true, {cpu(selfSample), cpu(coreSample)});
+    ramChart_->addPoint(sampledAt, true, {ram(selfSample), ram(coreSample)});
+
+    const auto rate = [](double bps) { return ReadableSize(static_cast<qint64>(bps)) + QStringLiteral("/s"); };
+    if (Stats::trafficLooper && Stats::trafficLooper->proxy) {
+        const auto p = Stats::trafficLooper->proxy;
+        ui->vSpeedProxy->setText(QStringLiteral("↓ %1   ↑ %2").arg(rate(p->downlink_rate), rate(p->uplink_rate)));
+    } else {
+        ui->vSpeedProxy->setText(QStringLiteral("—"));
+    }
+    if (Stats::trafficLooper && Stats::trafficLooper->direct) {
+        const auto dct = Stats::trafficLooper->direct;
+        ui->vSpeedDirect->setText(QStringLiteral("↓ %1   ↑ %2").arg(rate(dct->downlink_rate), rate(dct->uplink_rate)));
+    } else {
+        ui->vSpeedDirect->setText(QStringLiteral("—"));
+    }
+
+    const auto nextUpd = [](int interval, qint64 last) -> QString {
+        if (interval < 30) return RuntimeStatsWidget::tr("Disabled");
+        const qint64 remaining = last > 0
+            ? last + static_cast<qint64>(interval) * 60 - QDateTime::currentSecsSinceEpoch()
+            : 0;
+        if (remaining <= 0) return RuntimeStatsWidget::tr("Due now");
+        return RuntimeStatsWidget::tr("in %1").arg(Stats::HumanizeDuration(remaining));
+    };
+    auto* settings = Configs::dataManager->settingsRepo.get();
+    const qint64 nextSub = Subscription::updater()->NextAutoUpdate();
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    ui->vSubUpdate->setText(nextSub < 0      ? RuntimeStatsWidget::tr("Disabled")
+                            : nextSub <= now ? RuntimeStatsWidget::tr("Due now")
+                                             : RuntimeStatsWidget::tr("in %1").arg(Stats::HumanizeDuration(nextSub - now)));
+    ui->vRouteUpdate->setText(nextUpd(settings->route_auto_update, settings->route_auto_update_last));
+
+    qint64 dbBytes = 0;
+    const QDir dir(QDir::currentPath());
+    for (const QFileInfo& fi : dir.entryInfoList(QStringList{QStringLiteral("shann*.db*"), QStringLiteral("throne*.db*")}, QDir::Files))
+        dbBytes += fi.size();
+    ui->vDbSize->setText(ReadableSize(dbBytes));
+
+    const qint64 up = appStartEpoch > 0 ? QDateTime::currentSecsSinceEpoch() - appStartEpoch : 0;
+    ui->vUptime->setText(Stats::HumanizeDuration(up));
+
+    if (const QString lookup = runtimeExitLookupProvider(); lookup != egressLookup_) {
+        egressLookup_ = lookup;
+        egressSnapshotDone_ = false;
+        lastProbeSecs_ = 0;
+        const QString shown = lookup.isEmpty() ? tr("Off") : QStringLiteral("—");
+        ui->vOutIp->setText(shown);
+        ui->vCountry->setText(shown);
+    }
+
+    const QString cfgName = runningConfigName();
+    const bool hasCoreConfig = engine != nullptr && !engine->connection()->lastCoreConfig().isEmpty();
+    ui->btnInspectConfig->setEnabled(hasCoreConfig);
+    ui->btnInspectConfig->setToolTip(hasCoreConfig
+        ? tr("Inspect the final JSON config sent to Xray")
+        : tr("No Xray config has been sent to the core yet."));
+    const qint64 nowSecs = QDateTime::currentSecsSinceEpoch();
+    if (const bool linked = !cfgName.isEmpty(); linked != (ui->vCfgName->cursor().shape() == Qt::PointingHandCursor)) {
+        if (linked) {
+            ui->vCfgName->setCursor(Qt::PointingHandCursor);
+        } else {
+            ui->vCfgName->unsetCursor();
+            QFont font = ui->vCfgName->font();
+            font.setUnderline(false);
+            ui->vCfgName->setFont(font);
+        }
+        ui->vCfgName->setToolTip(linked ? tr("Show in the profile list") : QString());
+    }
+    if (cfgName.isEmpty()) {
+        ui->vCfgName->setText(tr("No active config"));
+        ui->vRoute->setText(QStringLiteral("—"));
+        ui->vOutIp->setText(QStringLiteral("—"));
+        ui->vCountry->setText(QStringLiteral("—"));
+        ui->vPing->setText(QStringLiteral("—"));
+        lastProbedConfig_.clear();
+        egressSnapshotDone_ = false;
+    } else {
+        ui->vCfgName->setText(cfgName);
+        ui->vRoute->setText(Configs::dataManager->routesRepo->GetRouteProfileName(Configs::ActiveRouteId()).value_or(QStringLiteral("—")));
+        if (cfgName != lastProbedConfig_) {
+            lastProbedConfig_ = cfgName;
+            egressSnapshotDone_ = false;
+            lastProbeSecs_ = 0;
+            // The probe runs for seconds; without this the old config's egress sits under the new config's name.
+            ui->vOutIp->setText(QStringLiteral("—"));
+            ui->vCountry->setText(QStringLiteral("—"));
+            ui->vPing->setText(QStringLiteral("—"));
+        }
+        if (!egressSnapshotDone_ && (lastProbeSecs_ == 0 || nowSecs - lastProbeSecs_ >= 30)) {
+            lastProbeSecs_ = nowSecs;
+            probeEgress();
+        }
+    }
+
+    refreshServices();
+
+    if (!connBusy_.exchange(true)) {
+        QPointer<RuntimeStatsWidget> self(this);
+        runOnNewThread([self]() {
+            bool ok = false;
+            const auto count = API::defaultClient->QueryConnectionCount(&ok);
+            const int tcp = count.tcp.value_or(0);
+            const int udp = count.udp.value_or(0);
+            runOnUiThread([self, ok, tcp, udp]() {
+                if (!self) return;
+                self->ui->vConns->setText(
+                    ok ? RuntimeStatsWidget::tr("%1 active   ·   %2 TCP   ·   %3 UDP").arg(tcp + udp).arg(tcp).arg(udp) : QStringLiteral("—"));
+                self->connBusy_.store(false);
+            });
+        });
+    }
+}
+
+void RuntimeStatsWidget::probeEgress() {
+    if (probing_.exchange(true)) return;
+
+    if (runningConfigName().isEmpty()) {
+        probing_.store(false);
+        return;
+    }
+
+    const QString provider = egressLookup_;
+    const QString config = lastProbedConfig_;
+    ui->vPing->setText(QStringLiteral("…"));
+    for (auto* row : {ui->vOutIp, ui->vCountry}) {
+        if (provider.isEmpty()) row->setText(tr("Off"));
+        else if (row->text() == QStringLiteral("—")) row->setText(QStringLiteral("…"));
+    }
+
+    QPointer<RuntimeStatsWidget> self(this);
+    runOnNewThread([self, provider, config]() {
+        QString pingText;
+        {
+            libcore::TestReq req;
+            req.test_current = true;
+            req.url = Configs::dataManager->settingsRepo->test_latency_url.toStdString();
+            bool ok = false;
+            const auto res = API::defaultClient->Test(&ok, req);
+            if (ok && !res.results.empty()) {
+                const int lat = res.results[0].latency_ms.value();
+                const auto failed = res.results[0].inconclusive.value() ? RuntimeStatsWidget::tr("Unknown")
+                                                                        : RuntimeStatsWidget::tr("Unavailable");
+                pingText = lat > 0 ? QStringLiteral("%1 ms").arg(lat) : failed;
+            } else {
+                pingText = RuntimeStatsWidget::tr("N/A");
+            }
+        }
+
+        // Off still counts as a finished snapshot, so the 30 s retry does not keep re-pinging.
+        QString ipText = RuntimeStatsWidget::tr("Off");
+        QString countryText = ipText;
+        bool egressOk = true;
+        if (!provider.isEmpty()) {
+            const auto info = Configs_network::LookupExit(provider);
+            ipText = info.ip.isEmpty() ? RuntimeStatsWidget::tr("N/A") : info.ip;
+            countryText = info.hasCountry() ? Configs_network::ExitLocationText(info) : RuntimeStatsWidget::tr("N/A");
+            egressOk = !info.ip.isEmpty() || info.hasCountry();
+        }
+
+        runOnUiThread([self, provider, config, pingText, ipText, countryText, egressOk]() {
+            if (!self) return;
+            self->probing_.store(false);
+            // The lookup setting or the config changed mid-probe, and refreshLive's own probe bailed on probing_.
+            if (provider != self->egressLookup_ || config != self->lastProbedConfig_) {
+                self->lastProbeSecs_ = 0;
+                return;
+            }
+            if (!self->egressSnapshotDone_) {
+                self->ui->vPing->setText(pingText);
+                self->ui->vOutIp->setText(ipText);
+                self->ui->vCountry->setText(countryText);
+                if (egressOk) self->egressSnapshotDone_ = true;
+            }
+        });
+    });
+}

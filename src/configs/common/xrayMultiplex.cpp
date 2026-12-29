@@ -1,0 +1,214 @@
+#include "include/configs/common/xrayMultiplex.h"
+
+#include <QCoreApplication>
+#include <QUrlQuery>
+
+#include "include/configs/common/utils.h"
+
+namespace Configs {
+    namespace {
+        void readQueryCount(const QUrlQuery& query, const QString& key, std::optional<int>& target, int min = -1, int max = kXrayMuxMaxCount) {
+            if (!query.hasQueryItem(key)) return;
+            const auto text = query.queryItemValue(key, QUrl::FullyDecoded).trimmed();
+            if (!AcceptOptional(key, Validation::Int(text, min, max), text)) return;
+            if (const auto value = Validation::ToInt(text)) target = static_cast<int>(*value);
+        }
+
+        void readJsonCount(const QJsonObject& object, const QString& key, std::optional<int>& target) {
+            if (!object.contains(key)) return;
+            const auto value = object[key].toInt();
+            if (KeepOnImport("mux." + key, QString::number(value), Validation::Rules::Int(-1, kXrayMuxMaxCount))) target = value;
+        }
+
+        // Xray refuses a negative count in settings.multiplex; cores before 26.12.22 read it under the older name.
+        int readMultiplexCount(const QJsonObject& object, const QString& name, const QString& older = {}) {
+            const auto& key = older.isEmpty() || object.contains(name) ? name : older;
+            const auto value = object.value(key).toInt();
+            return KeepOnImport("settings.multiplex." + key, QString::number(value), Validation::Rules::Int(0, kXrayMuxMaxCount)) ? value : 0;
+        }
+
+        // Xray decodes a reuse limit into an int32 and takes 0 for its default.
+        std::optional<int> readReuseTimes(const QJsonObject& object, const QString& at, const QString& key) {
+            const auto value = object.value(key).toInt();
+            if (!KeepOnImport(at + key, QString::number(value), Validation::Rules::Int(0, INT_MAX))) return std::nullopt;
+            return value > 0 ? std::optional(value) : std::nullopt;
+        }
+    }
+
+    // Every On profile used to store the then built-in xudpConcurrency 16; alone it is no setting of its own.
+    void xrayMultiplex::dropLegacyXudpDefault() {
+        if (!concurrency && !maxConnections && xudpProxyUDP443.isEmpty() && xudpConcurrency == 16) xudpConcurrency.reset();
+    }
+
+    bool xrayMultiplex::ParseFromLink(const QString &link) {
+        auto url = QUrl(link);
+        if (!url.isValid()) return false;
+        auto query = QUrlQuery(url.query());
+
+        if (ReadQueryFlag(query, "mux", enabled)) useDefault = false;
+        readQueryCount(query, "mux_concurrency", concurrency);
+        readQueryCount(query, "mux_max_connections", maxConnections);
+        readQueryCount(query, "mux_xudp_concurrency", xudpConcurrency);
+        readQueryCount(query, "mux_max_reuse_times", maxReuseTimes, 1, INT_MAX);
+        readQueryCount(query, "mux_xudp_max_reuse_times", xudpMaxReuseTimes, 1, INT_MAX);
+        ReadChecked(query, "mux_xudp_proxy_udp443", xudpProxyUDP443, Checks::XrayXudpProxyUDP443);
+        dropLegacyXudpDefault();
+        return true;
+    }
+
+    bool xrayMultiplex::ParseFromJson(const QJsonObject &object) {
+        if (object.isEmpty()) return false;
+        if (object.contains("enabled")) enabled = object["enabled"].toBool(), useDefault = false;
+        readJsonCount(object, "concurrency", concurrency);
+        readJsonCount(object, "maxConnections", maxConnections);
+        readJsonCount(object, "xudpConcurrency", xudpConcurrency);
+        maxReuseTimes = readReuseTimes(object, "mux.", "maxReuseTimes");
+        xudpMaxReuseTimes = readReuseTimes(object, "mux.", "xudpMaxReuseTimes");
+        ReadChecked(object, "xudpProxyUDP443", xudpProxyUDP443, Checks::XrayXudpProxyUDP443, "mux.");
+        dropLegacyXudpDefault();
+        return true;
+    }
+
+    void xrayMultiplex::ParseFromMultiplex(const QJsonObject &object) {
+        XrayMuxSettings settings;
+        const int tcp = readMultiplexCount(object, "maxInnerConns", "concurrency");
+        settings.concurrency = tcp > 0 ? tcp : -1;
+        settings.xudp_concurrency = readMultiplexCount(object, "xudpMaxInnerConns", "xudpConcurrency");
+        settings.max_connections = readMultiplexCount(object, "maxConnections");
+        if (const auto mode = object["xudpProxyUDP443"].toString().trimmed();
+            !mode.isEmpty() && KeepOnImport("settings.multiplex.xudpProxyUDP443", mode, Checks::XrayXudpProxyUDP443)) {
+            settings.xudp_proxy_udp443 = mode;
+        }
+        useDefault = false;
+        enabled = tcp > 0 || settings.xudp_concurrency > 0;
+        ClearOwnSettings();
+        if (!enabled) return;
+        // Every field is set, so neither the preset nor the legacy xudp default can fill one in.
+        SetCustomSettings(settings);
+        maxReuseTimes = readReuseTimes(object, "settings.multiplex.", "maxReuseTimes");
+        xudpMaxReuseTimes = readReuseTimes(object, "settings.multiplex.", "xudpMaxReuseTimes");
+    }
+
+    QString xrayMultiplex::ExportToLink() {
+        QUrlQuery query;
+        if (useDefault) return "";
+        query.addQueryItem("mux", enabled ? "true" : "false");
+        if (enabled) {
+            if (concurrency) query.addQueryItem("mux_concurrency", QString::number(*concurrency));
+            if (maxConnections) query.addQueryItem("mux_max_connections", QString::number(*maxConnections));
+            if (xudpConcurrency) query.addQueryItem("mux_xudp_concurrency", QString::number(*xudpConcurrency));
+            if (!xudpProxyUDP443.isEmpty()) query.addQueryItem("mux_xudp_proxy_udp443", queryText(xudpProxyUDP443));
+            if (maxReuseTimes) query.addQueryItem("mux_max_reuse_times", QString::number(*maxReuseTimes));
+            if (xudpMaxReuseTimes) query.addQueryItem("mux_xudp_max_reuse_times", QString::number(*xudpMaxReuseTimes));
+        }
+        return query.toString(QUrl::FullyEncoded);
+    }
+
+    QJsonObject xrayMultiplex::ExportToJson() {
+        QJsonObject object;
+        // Tri-state: omit only for "Keep Default" (useDefault); On/Off are persisted explicitly.
+        if (useDefault) return object;
+        object["enabled"] = enabled;
+        if (!enabled) return object;
+        if (concurrency) object["concurrency"] = *concurrency;
+        if (maxConnections) object["maxConnections"] = *maxConnections;
+        if (xudpConcurrency) object["xudpConcurrency"] = *xudpConcurrency;
+        if (!xudpProxyUDP443.isEmpty()) object["xudpProxyUDP443"] = xudpProxyUDP443;
+        if (maxReuseTimes) object["maxReuseTimes"] = *maxReuseTimes;
+        if (xudpMaxReuseTimes) object["xudpMaxReuseTimes"] = *xudpMaxReuseTimes;
+        return object;
+    }
+
+    BuildResult xrayMultiplex::Build() {
+        return {BuildMux(Configs::dataManager->settingsRepo->xray_mux_default_on), ""};
+    }
+
+    QJsonObject xrayMultiplex::BuildMux(bool defaultOn) {
+        if (useDefault ? !defaultOn : !enabled) return {};
+        if (!IsCustom()) return XrayMuxSettings::Preset().Build();
+        auto object = CustomSettings().Build();
+        if (maxReuseTimes && object.contains("maxInnerConns")) object["maxReuseTimes"] = *maxReuseTimes;
+        if (xudpMaxReuseTimes && object.contains("xudpMaxInnerConns")) object["xudpMaxReuseTimes"] = *xudpMaxReuseTimes;
+        return object;
+    }
+
+    bool xrayMultiplex::HasOwnSettings() const {
+        return concurrency || maxConnections || xudpConcurrency || !xudpProxyUDP443.isEmpty() || maxReuseTimes || xudpMaxReuseTimes;
+    }
+
+    XrayMuxSettings xrayMultiplex::CustomSettings() const {
+        auto settings = XrayMuxSettings::Preset();
+        if (concurrency) settings.concurrency = *concurrency;
+        if (maxConnections) settings.max_connections = *maxConnections;
+        if (xudpConcurrency) settings.xudp_concurrency = *xudpConcurrency;
+        if (!xudpProxyUDP443.isEmpty()) settings.xudp_proxy_udp443 = xudpProxyUDP443;
+        return settings;
+    }
+
+    void xrayMultiplex::SetCustomSettings(const XrayMuxSettings& settings) {
+        concurrency = settings.concurrency;
+        maxConnections = settings.max_connections;
+        xudpConcurrency = settings.xudp_concurrency;
+        xudpProxyUDP443 = settings.xudp_proxy_udp443;
+    }
+
+    void xrayMultiplex::ClearOwnSettings() {
+        concurrency.reset();
+        maxConnections.reset();
+        xudpConcurrency.reset();
+        xudpProxyUDP443.clear();
+        maxReuseTimes.reset();
+        xudpMaxReuseTimes.reset();
+    }
+
+    void xrayMultiplex::Validate(Validation::Issues& issues) {
+        using Validation::Severity;
+        if (!IsCustom()) return;
+        for (const auto& [key, value]: {std::pair{QStringLiteral("mux.concurrency"), concurrency},
+                                        std::pair{QStringLiteral("mux.maxConnections"), maxConnections},
+                                        std::pair{QStringLiteral("mux.xudpConcurrency"), xudpConcurrency}}) {
+            if (!value) continue;
+            const auto text = QString::number(*value);
+            if (const auto message = Validation::Int(text, -1, kXrayMuxMaxCount); !message.isEmpty()) issues.append({Severity::Error, key, message, text});
+        }
+        if (const auto message = Checks::XrayXudpProxyUDP443(xudpProxyUDP443); !message.isEmpty()) {
+            issues.append({Severity::Error, "mux.xudpProxyUDP443", message, xudpProxyUDP443});
+        }
+    }
+
+    XrayMuxSettings XrayMuxSettings::Preset() {
+        const auto& repo = *Configs::dataManager->settingsRepo;
+        XrayMuxSettings settings;
+        settings.concurrency = repo.xray_mux_concurrency;
+        settings.max_connections = repo.xray_mux_max_connections;
+        settings.xudp_concurrency = repo.xray_mux_xudp_concurrency;
+        settings.xudp_proxy_udp443 = repo.xray_mux_xudp_proxy_udp443;
+        return settings;
+    }
+
+    void XrayMuxSettings::SaveAsPreset(SettingsValues &values) const {
+        values.xray_mux_concurrency = concurrency;
+        values.xray_mux_max_connections = max_connections;
+        values.xray_mux_xudp_concurrency = xudp_concurrency;
+        values.xray_mux_xudp_proxy_udp443 = xudp_proxy_udp443;
+    }
+
+    QJsonObject XrayMuxSettings::Build() const {
+        // In settings.multiplex 0 turns a pool off and UDP without a pool rides the TCP one; UDP kept out of a TCP mux gets a connection per flow.
+        const int tcp = concurrency < 0 ? 0 : concurrency == 0 ? 8 : concurrency;
+        const int udp = xudp_concurrency >= 0 ? xudp_concurrency : tcp > 0 ? 1 : 0;
+        if (tcp == 0 && udp == 0) return {};
+        QJsonObject object;
+        if (tcp > 0) object["maxInnerConns"] = tcp;
+        if (udp > 0) object["xudpMaxInnerConns"] = udp;
+        if (max_connections > 0) object["maxConnections"] = max_connections;
+        if (!xudp_proxy_udp443.isEmpty()) object["xudpProxyUDP443"] = xudp_proxy_udp443;
+        return object;
+    }
+
+    namespace Checks {
+        QString XrayXudpProxyUDP443(const QString& mode) {
+            return Validation::OneOf(mode, xrayXudpProxyUDP443Modes);
+        }
+    }
+}

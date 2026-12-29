@@ -1,0 +1,149 @@
+#include "include/configs/DnsAddress.h"
+
+#include "include/global/Validation.hpp"
+
+#include <QCoreApplication>
+#include <QHostAddress>
+#include <QRegularExpression>
+#include <QUrl>
+
+namespace Configs
+{
+    bool ParsePredefinedDNS(const QStringList &lines, QList<PredefinedDNSEntry> &out, QString *error)
+    {
+        out.clear();
+        QHash<QString, qsizetype> byDomain;
+        for (qsizetype i = 0; i < lines.size(); ++i) {
+            QString line = lines[i];
+            if (const auto hash = line.indexOf(u'#'); hash >= 0) line.truncate(hash);
+            line = line.trimmed();
+            if (line.isEmpty()) continue;
+
+            const auto parts = line.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+            if (parts.size() < 2) {
+                if (error != nullptr) {
+                    *error = QCoreApplication::translate("Validation", "Line %1: expected an IP address followed by one or more domains.").arg(i + 1);
+                }
+                return false;
+            }
+            const QHostAddress addr(parts[0]);
+            if (addr.isNull()) {
+                if (error != nullptr) {
+                    *error = QCoreApplication::translate("Validation", "Line %1: \"%2\" is not a valid IP address.").arg(i + 1).arg(parts[0]);
+                }
+                return false;
+            }
+            const bool isV6 = addr.protocol() == QAbstractSocket::IPv6Protocol;
+            const QString ip = addr.toString();
+            for (qsizetype j = 1; j < parts.size(); ++j) {
+                const QString domain = parts[j].trimmed().toLower();
+                if (domain.isEmpty()) continue;
+                auto it = byDomain.constFind(domain);
+                if (it == byDomain.constEnd()) {
+                    byDomain.insert(domain, out.size());
+                    out.append(PredefinedDNSEntry{domain, {}, {}});
+                    it = byDomain.constFind(domain);
+                }
+                auto &list = isV6 ? out[*it].v6 : out[*it].v4;
+                if (!list.contains(ip)) list.append(ip);
+            }
+        }
+        return true;
+    }
+
+    bool IsValidDuration(const QString &text)
+    {
+        const QString t = text.trimmed();
+        if (t.isEmpty()) return false;
+        return Validation::Duration(t, {Validation::Empty::Required}).isEmpty();
+    }
+
+    bool ParseDnsAddress(const QString &text, DnsAddress *out, QString *why)
+    {
+        const auto fail = [why](const QString &msg) {
+            if (why != nullptr) *why = msg;
+            return false;
+        };
+        const QString raw = text.trimmed();
+        if (raw.isEmpty()) return fail(QCoreApplication::translate("Validation", "Enter a DNS server address."));
+
+        DnsAddress parsed;
+        if (raw.compare(QLatin1String("local"), Qt::CaseInsensitive) == 0 ||
+            raw.compare(QLatin1String("localhost"), Qt::CaseInsensitive) == 0) {
+            parsed.type = QStringLiteral("local");
+            if (out != nullptr) *out = parsed;
+            return true;
+        }
+        if (raw.startsWith(QLatin1String("dhcp://"), Qt::CaseInsensitive)) {
+            const QString iface = raw.mid(7).trimmed();
+            if (iface.isEmpty()) return fail(QCoreApplication::translate("Validation", "Use dhcp://auto or dhcp://<interface>."));
+            parsed.type = QStringLiteral("dhcp");
+            parsed.iface = iface.compare(QLatin1String("auto"), Qt::CaseInsensitive) == 0 ? QString() : iface;
+            if (out != nullptr) *out = parsed;
+            return true;
+        }
+
+        const bool hasScheme = raw.contains(QLatin1String("://"));
+        const QUrl url(hasScheme ? raw : QStringLiteral("udp://") + raw);
+        if (!url.isValid() || url.host().isEmpty()) {
+            return fail(QCoreApplication::translate("Validation", "Invalid DNS server address."));
+        }
+        const QString scheme = url.scheme().toLower();
+        static const QStringList kSchemes = {
+            QStringLiteral("udp"), QStringLiteral("tcp"), QStringLiteral("tls"),
+            QStringLiteral("quic"), QStringLiteral("https"), QStringLiteral("h3"),
+        };
+        if (!kSchemes.contains(scheme)) {
+            return fail(QCoreApplication::translate("Validation", "Unsupported DNS scheme \"%1\".").arg(scheme));
+        }
+        if (!url.userInfo().isEmpty() || url.hasFragment()) {
+            return fail(QCoreApplication::translate("Validation", "Invalid DNS server address."));
+        }
+        const int port = url.port(0);
+        if (port < 0 || port > 65535) {
+            return fail(QCoreApplication::translate("Validation", "Invalid port in DNS server address."));
+        }
+        QString host = url.host();
+        if (host.startsWith(u'[') && host.endsWith(u']')) host = host.mid(1, host.size() - 2);
+        if (const auto hostErr = Validation::Host(host); !hostErr.isEmpty()) return fail(hostErr);
+
+        const QString path = url.path();
+        if (!path.isEmpty() && path != QLatin1String("/") && scheme != QLatin1String("https") && scheme != QLatin1String("h3")) {
+            return fail(QCoreApplication::translate("Validation", "Only https:// and h3:// DNS addresses take a path."));
+        }
+
+        parsed.type = scheme;
+        parsed.server = host;
+        parsed.port = port;
+        parsed.path = (scheme == QLatin1String("https") || scheme == QLatin1String("h3")) ? path : QString();
+        if (out != nullptr) *out = parsed;
+        return true;
+    }
+
+    QStringList SplitDnsAddresses(const QString &text)
+    {
+        QStringList res;
+        for (const auto &part : text.split(u',', Qt::SkipEmptyParts)) {
+            if (const QString t = part.trimmed(); !t.isEmpty()) res << t;
+        }
+        return res;
+    }
+
+    QString DnsAddressListProblem(const QString &text)
+    {
+        const auto parts = SplitDnsAddresses(text);
+        if (parts.isEmpty()) return QCoreApplication::translate("Validation", "Enter at least one DNS server address.");
+        for (const auto &part : parts) {
+            QString why;
+            if (!ParseDnsAddress(part, nullptr, &why)) {
+                return parts.size() > 1 ? QStringLiteral("\"%1\": %2").arg(part, why) : why;
+            }
+        }
+        return {};
+    }
+
+    QString NormalizeDnsAddressList(const QString &text)
+    {
+        return SplitDnsAddresses(text).join(QStringLiteral(", "));
+    }
+}

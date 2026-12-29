@@ -1,0 +1,564 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>DialogManageRoutes</class>
+ <widget class="QDialog" name="DialogManageRoutes">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>1057</width>
+    <height>600</height>
+   </rect>
+  </property>
+  <property name="windowTitle">
+   <string>Network Settings</string>
+  </property>
+  <layout class="QVBoxLayout" name="verticalLayout">
+   <item>
+    <widget class="QTabWidget" name="tabWidget">
+     <property name="currentIndex">
+      <number>0</number>
+     </property>
+     <widget class="QWidget" name="tab_routing">
+      <attribute name="title">
+       <string>Routing</string>
+      </attribute>
+      <layout class="QVBoxLayout" name="routing_page_layout">
+       <item>
+        <widget class="QGroupBox" name="domain_strategy_box">
+         <property name="title">
+          <string>Domain Strategy</string>
+         </property>
+         <layout class="QGridLayout" name="domain_strategy_layout" columnstretch="0,1">
+          <item row="0" column="0">
+           <widget class="QLabel" name="label_3">
+            <property name="toolTip">
+             <string>Strategy for resolving the domains of servers and DNS servers.</string>
+            </property>
+            <property name="text">
+             <string>Default Domain Strategy</string>
+            </property>
+            <property name="buddy">
+             <cstring>default_domain_strategy</cstring>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QComboBox" name="default_domain_strategy">
+            <property name="editable">
+             <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="0">
+           <widget class="QLabel" name="label_6">
+            <property name="toolTip">
+             <string>Resolve request domains with this strategy. Empty: off.</string>
+            </property>
+            <property name="text">
+             <string>Resolve Domain Strategy</string>
+            </property>
+            <property name="buddy">
+             <cstring>domainStrategyCombo</cstring>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="1">
+           <widget class="QComboBox" name="domainStrategyCombo">
+            <property name="editable">
+             <bool>false</bool>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="route_profiles_box">
+         <property name="title">
+          <string>Routing Profiles</string>
+         </property>
+         <layout class="QGridLayout" name="route_profiles_layout">
+          <item row="0" column="0">
+           <layout class="QHBoxLayout" name="route_profiles_row">
+            <item>
+             <widget class="ReorderListWidget" name="route_profiles"/>
+            </item>
+            <item>
+             <layout class="QVBoxLayout" name="route_buttons">
+              <item>
+               <widget class="QPushButton" name="new_route">
+                <property name="text">
+                 <string>New</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QPushButton" name="clone_route">
+                <property name="text">
+                 <string>Clone</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QPushButton" name="import_route">
+                <property name="text">
+                 <string>Import</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QPushButton" name="export_route">
+                <property name="text">
+                 <string>Export</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QPushButton" name="edit_route">
+                <property name="text">
+                 <string>Edit</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QPushButton" name="delete_route">
+                <property name="text">
+                 <string>Delete</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QPushButton" name="update_route">
+                <property name="toolTip">
+                 <string>Update the selected remote routing profile, or all of them</string>
+                </property>
+                <property name="text">
+                 <string>Update</string>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <spacer name="route_buttons_spacer">
+                <property name="orientation">
+                 <enum>Qt::Orientation::Vertical</enum>
+                </property>
+                <property name="sizeHint" stdset="0">
+                 <size>
+                  <width>20</width>
+                  <height>0</height>
+                 </size>
+                </property>
+               </spacer>
+              </item>
+             </layout>
+            </item>
+           </layout>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="route_updates_box">
+         <property name="title">
+          <string>Updates</string>
+         </property>
+         <layout class="QGridLayout" name="route_updates_layout" columnstretch="0,1">
+          <item row="0" column="0">
+           <widget class="QLabel" name="label_route_auto_update">
+            <property name="sizePolicy">
+             <sizepolicy hsizetype="Preferred" vsizetype="Maximum">
+              <horstretch>0</horstretch>
+              <verstretch>0</verstretch>
+             </sizepolicy>
+            </property>
+            <property name="text">
+             <string>Routing profiles auto update</string>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <layout class="QHBoxLayout" name="horizontalLayout_route_auto_update" stretch="0,0,1">
+            <item>
+             <widget class="QCheckBox" name="route_auto_update_enable">
+              <property name="sizePolicy">
+               <sizepolicy hsizetype="Minimum" vsizetype="Fixed">
+                <horstretch>0</horstretch>
+                <verstretch>0</verstretch>
+               </sizepolicy>
+              </property>
+              <property name="text">
+               <string>Enable</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="label_route_auto_update_interval">
+              <property name="text">
+               <string>Interval (minute, invalid if less than 30)</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLineEdit" name="route_auto_update">
+              <property name="sizePolicy">
+               <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+                <horstretch>0</horstretch>
+                <verstretch>0</verstretch>
+               </sizepolicy>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="ip_lists_box">
+         <property name="title">
+          <string>IP Lists</string>
+         </property>
+         <layout class="QGridLayout" name="ip_lists_layout" columnstretch="1,0">
+          <item row="0" column="0">
+           <widget class="QLabel" name="ip_lists_hint">
+            <property name="text">
+             <string>Address and resolver lists that profiles, groups and DNS tunnels use.</string>
+            </property>
+            <property name="wordWrap">
+             <bool>true</bool>
+            </property>
+            <property name="colorRole" stdset="0">
+             <string notr="true">muted</string>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <widget class="QPushButton" name="manage_ip_lists">
+            <property name="text">
+             <string>Manage IP lists</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="tab_dns">
+      <attribute name="title">
+       <string>DNS</string>
+      </attribute>
+      <layout class="QVBoxLayout" name="verticalLayout_4">
+       <item>
+        <widget class="QGroupBox" name="simple_dns_box">
+         <property name="title">
+          <string>Servers</string>
+         </property>
+         <layout class="QGridLayout" name="gridLayout">
+          <item row="0" column="0" alignment="Qt::AlignmentFlag::AlignTop">
+           <widget class="QLabel" name="label_9">
+            <property name="toolTip">
+             <string>Remote DNS servers, e.g. tls://8.8.8.8 or https://domain/path.</string>
+            </property>
+            <property name="text">
+             <string>Remote DNS</string>
+            </property>
+            <property name="buddy">
+             <cstring>remote_dns</cstring>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="1">
+           <layout class="QVBoxLayout" name="remote_dns_layout">
+            <item>
+             <widget class="DnsServerListEdit" name="remote_dns" native="true"/>
+            </item>
+            <item>
+             <widget class="QCheckBox" name="remote_dns_disable_ipv6">
+              <property name="toolTip">
+               <string>Answer AAAA queries sent to this server with an empty result.</string>
+              </property>
+              <property name="text">
+               <string>Disable IPv6</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item row="1" column="0" alignment="Qt::AlignmentFlag::AlignTop">
+           <widget class="QLabel" name="label_8">
+            <property name="toolTip">
+             <string>DNS servers for direct traffic. Default: localhost.</string>
+            </property>
+            <property name="text">
+             <string>Direct DNS</string>
+            </property>
+            <property name="buddy">
+             <cstring>direct_dns</cstring>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="1">
+           <layout class="QVBoxLayout" name="direct_dns_layout">
+            <item>
+             <widget class="DnsServerListEdit" name="direct_dns" native="true"/>
+            </item>
+            <item>
+             <widget class="QCheckBox" name="direct_dns_disable_ipv6">
+              <property name="toolTip">
+               <string>Answer AAAA queries sent to this server with an empty result.</string>
+              </property>
+              <property name="text">
+               <string>Disable IPv6</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="dns_resolution_box">
+         <property name="title">
+          <string>Resolution</string>
+         </property>
+         <layout class="QVBoxLayout" name="verticalLayout_2">
+          <item>
+           <layout class="QHBoxLayout" name="horizontalLayout_2">
+            <item>
+             <widget class="QCheckBox" name="enable_dns_routing">
+              <property name="toolTip">
+               <string>Domains sent direct are resolved with the direct DNS too.</string>
+              </property>
+              <property name="text">
+               <string>Enable DNS routing</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QCheckBox" name="dns_use_system_hosts">
+              <property name="toolTip">
+               <string>Let Xray read the system hosts file (dns.useSystemHosts).</string>
+              </property>
+              <property name="text">
+               <string>Use system hosts</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QCheckBox" name="dns_skip_hosts_when_fake_enable">
+              <property name="toolTip">
+               <string>Skip static hosts lookup for FakeDNS queries (dns.skipHostsWhenFakeEnable).</string>
+              </property>
+              <property name="text">
+               <string>Skip static hosts for FakeDNS</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="dns_routing_spacer">
+              <property name="orientation">
+               <enum>Qt::Orientation::Horizontal</enum>
+              </property>
+              <property name="sizeHint" stdset="0">
+               <size>
+                <width>40</width>
+                <height>20</height>
+               </size>
+              </property>
+             </spacer>
+            </item>
+           </layout>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <widget class="QGroupBox" name="happy_eyeballs_box">
+         <property name="title">
+          <string>Happy Eyeballs</string>
+         </property>
+         <layout class="QGridLayout" name="gridLayout_happy_eyeballs" columnstretch="0,1,0,1">
+          <item row="0" column="0" colspan="2">
+           <widget class="QCheckBox" name="xray_happy_eyeballs_enable">
+            <property name="text">
+             <string>Enable Happy Eyeballs</string>
+            </property>
+           </widget>
+          </item>
+          <item row="0" column="2" colspan="2">
+           <widget class="QCheckBox" name="xray_happy_eyeballs_prioritize_ipv6">
+            <property name="text">
+             <string>Prioritize IPv6</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="0">
+           <widget class="QLabel" name="label_he_try_delay">
+            <property name="text">
+             <string>Try Delay</string>
+            </property>
+            <property name="buddy">
+             <cstring>xray_happy_eyeballs_try_delay_ms</cstring>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="1">
+           <widget class="QSpinBox" name="xray_happy_eyeballs_try_delay_ms">
+            <property name="maximum">
+             <number>60000</number>
+            </property>
+            <property name="suffix">
+             <string> ms</string>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="2">
+           <widget class="QLabel" name="label_he_interleave">
+            <property name="text">
+             <string>Interleave</string>
+            </property>
+            <property name="buddy">
+             <cstring>xray_happy_eyeballs_interleave</cstring>
+            </property>
+           </widget>
+          </item>
+          <item row="1" column="3">
+           <widget class="QSpinBox" name="xray_happy_eyeballs_interleave">
+            <property name="minimum">
+             <number>1</number>
+            </property>
+            <property name="maximum">
+             <number>64</number>
+            </property>
+           </widget>
+          </item>
+          <item row="2" column="0">
+           <widget class="QLabel" name="label_he_max_concurrent">
+            <property name="text">
+             <string>Max Concurrent Try</string>
+            </property>
+            <property name="buddy">
+             <cstring>xray_happy_eyeballs_max_concurrent_try</cstring>
+            </property>
+           </widget>
+          </item>
+          <item row="2" column="1">
+           <widget class="QSpinBox" name="xray_happy_eyeballs_max_concurrent_try">
+            <property name="minimum">
+             <number>1</number>
+            </property>
+            <property name="maximum">
+             <number>64</number>
+            </property>
+           </widget>
+          </item>
+          <item row="2" column="2">
+           <widget class="QLabel" name="label_he_success">
+            <property name="text">
+             <string>Success Definition</string>
+            </property>
+            <property name="buddy">
+             <cstring>xray_happy_eyeballs_success_definition</cstring>
+            </property>
+           </widget>
+          </item>
+          <item row="2" column="3">
+           <widget class="QComboBox" name="xray_happy_eyeballs_success_definition"/>
+          </item>
+          <item row="3" column="0" colspan="4">
+           <widget class="QCheckBox" name="xray_happy_eyeballs_assurance_first_interleave">
+            <property name="text">
+             <string>Assurance first interleave</string>
+            </property>
+           </widget>
+          </item>
+         </layout>
+        </widget>
+       </item>
+       <item>
+        <spacer name="dns_bottom_spacer">
+         <property name="orientation">
+          <enum>Qt::Orientation::Vertical</enum>
+         </property>
+         <property name="sizeHint" stdset="0">
+          <size>
+           <width>20</width>
+           <height>0</height>
+          </size>
+         </property>
+        </spacer>
+       </item>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="horizontalLayout">
+     <item>
+      <widget class="QDialogButtonBox" name="buttonBox">
+       <property name="sizePolicy">
+        <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
+         <horstretch>0</horstretch>
+         <verstretch>0</verstretch>
+        </sizepolicy>
+       </property>
+       <property name="standardButtons">
+        <set>QDialogButtonBox::StandardButton::Cancel|QDialogButtonBox::StandardButton::Ok</set>
+       </property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets>
+  <customwidget>
+   <class>DnsServerListEdit</class>
+   <extends>QWidget</extends>
+   <header>include/ui/widget/DnsServerListEdit.h</header>
+  </customwidget>
+  <customwidget>
+   <class>ReorderListWidget</class>
+   <extends>QListWidget</extends>
+   <header>include/ui/utils/ReorderListWidget.h</header>
+  </customwidget>
+ </customwidgets>
+ <resources/>
+ <connections>
+  <connection>
+   <sender>buttonBox</sender>
+   <signal>rejected()</signal>
+   <receiver>DialogManageRoutes</receiver>
+   <slot>reject()</slot>
+   <hints>
+    <hint type="sourcelabel">
+     <x>399</x>
+     <y>574</y>
+    </hint>
+    <hint type="destinationlabel">
+     <x>399</x>
+     <y>299</y>
+    </hint>
+   </hints>
+  </connection>
+  <connection>
+   <sender>buttonBox</sender>
+   <signal>accepted()</signal>
+   <receiver>DialogManageRoutes</receiver>
+   <slot>accept()</slot>
+   <hints>
+    <hint type="sourcelabel">
+     <x>399</x>
+     <y>574</y>
+    </hint>
+    <hint type="destinationlabel">
+     <x>399</x>
+     <y>299</y>
+    </hint>
+   </hints>
+  </connection>
+ </connections>
+</ui>

@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Upstream Throne project
+    url: https://github.com/throneproj/Throne
+    about: ShaNN is a fork of Throne. Please report ShaNN-specific issues in this repository, not upstream.

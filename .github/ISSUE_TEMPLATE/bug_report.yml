@@ -1,0 +1,42 @@
+name: Bug report
+description: "Report a bug in ShaNN"
+body:
+  - type: input
+    attributes:
+      label: Linux distribution & desktop / WM
+      description: e.g. Arch Linux (Hyprland / Wayland), Fedora (GNOME), etc.
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: Installation type
+      description: How was ShaNN installed?
+      options:
+        - Arch package (.pkg.tar.zst / PKGBUILD)
+        - Built from source (make)
+        - Other
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: ShaNN version
+      description: Output of `shann --version` and `ShaNNCore --version` (or Help -> About).
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Description
+      description: Please provide a detailed description of the issue.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Reproduction
+      description: Steps to reproduce the issue.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Logs
+      description: Please attach relevant ShaNN / Xray logs (redact private keys/UUIDs).
+      render: shell

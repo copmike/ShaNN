@@ -1,0 +1,152 @@
+#include "include/database/GroupsRepo.h"
+#include "include/database/MarkersRepo.h"
+#include "include/database/ProfilesRepo.h"
+#include "include/database/RoutesRepo.h"
+#include "include/database/TrafficStatsRepo.h"
+
+#include "include/global/Configs.hpp"
+#include "include/global/Logger.hpp"
+
+#include <3rdparty/SQLiteCpp/include/sqlite3.h>
+
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QHostAddress>
+#include <QThread>
+
+#include <algorithm>
+
+namespace Configs {
+    std::string DatabaseManager::deriveStatsDbPath(const std::string& dbPath) {
+        const QFileInfo fi(QString::fromStdString(dbPath));
+        return QDir(fi.absolutePath()).filePath("throne_stats.db").toStdString();
+    }
+
+    // Empty when usable. Only file-level verdicts count; anything else is left for the real open to report.
+    QString DatabaseManager::statsDbUnusableReason(const std::string& path) {
+        try {
+            SQLite::Database probe(path, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE);
+            // Reads the schema too, so damage behind an intact header shows up here.
+            probe.exec("SELECT 1 FROM sqlite_master");
+            // SQLite downgrades to read-only without complaint when the file is not writable.
+            if (sqlite3_db_readonly(probe.getHandle(), "main") == 1) return "the file is not writable";
+        } catch (const std::exception& e) {
+            const auto err = DescribeDbError(e);
+            if (IsFatalDbError(err)) return QString::fromUtf8(e.what());
+            const int primary = (err.extended > 0 ? err.extended : err.code) & 0xff;
+            // Stats are disposable, so a file left by another user (a root run) is recreated rather than failing the start.
+            if (primary == SQLITE_CANTOPEN && DbFilesDenied(QString::fromStdString(path))) return "this user cannot read or write it";
+        }
+        return {};
+    }
+
+    // Renamed rather than deleted, so the file can still be handed over for inspection.
+    void DatabaseManager::quarantineDbFile(const std::string& path) {
+        const QString base = QString::fromStdString(path);
+        const QString stamp = QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss");
+        for (const char* suffix : {"", "-wal", "-shm"}) {
+            const QString from = base + suffix;
+            if (!QFile::exists(from)) continue;
+            if (!QFile::rename(from, base + ".broken-" + stamp + suffix) && !QFile::remove(from)) {
+                LOG_WARN(QString("could not quarantine %1").arg(from));
+            }
+        }
+    }
+
+    std::string DatabaseManager::prepareStatsDb(const std::string& path) {
+        const QString marker = QString::fromStdString(DbRebuildMarkerPath(path));
+        const QString reason = QFile::exists(marker) ? QString("the previous session asked for a rebuild")
+                                                     : statsDbUnusableReason(path);
+        if (reason.isEmpty()) return path;
+        LOG_WARN(QString("recreating %1: %2").arg(QString::fromStdString(path), reason));
+        quarantineDbFile(path);
+        QFile::remove(marker);
+        return path;
+    }
+
+    DatabaseManager::DatabaseManager(const std::string& dbPath)
+        : db(dbPath), statsDb(prepareStatsDb(deriveStatsDbPath(dbPath)), true) {
+        // entity_ids must exist before the repos are constructed.
+        createEntityIdsTable(db);
+
+        initializeRepos();
+        applyMigrations();
+    }
+
+    void DatabaseManager::createEntityIdsTable(Database& db) {
+        // Single row, one column per entity type.
+        std::vector<std::pair<std::string, std::string>> counters;
+        for (const char* name : {"profile_last_id", "group_last_id", "route_profile_last_id", "ip_list_last_id",
+                                 "ip_scan_last_id"}) counters.emplace_back(name, "INTEGER NOT NULL DEFAULT 0");
+        db.createTable("entity_ids", counters);
+
+        int count = 0;
+        db.read("SELECT COUNT(*) FROM entity_ids", [&count](SQLite::Statement& row) { count = row.getColumn(0).getInt(); });
+        if (count == 0) db.execThrow("INSERT INTO entity_ids DEFAULT VALUES");
+    }
+
+    void DatabaseManager::RunDeferredMaintenance() {
+        runOnNewThread([this] {
+            QThread::msleep(MAINTENANCE_DELAY_MS);
+            db.RunMaintenance();
+            statsDb.RunMaintenance();
+        });
+    }
+
+    RestoreResult DatabaseManager::Restore(const std::string& srcPath, const BackupParts& parts,
+                                           const QStringList& preservedSettingKeys, bool otherDevice) {
+        RestoreResult result;
+        {
+            std::scoped_lock lock(db.WriteMutex());
+            result = db.restoreSelective(srcPath, parts, preservedSettingKeys, otherDevice);
+            db.Seal();
+        }
+        groupsRepo->NoteRestored();
+        return result;
+    }
+
+    void DatabaseManager::initializeRepos() {
+        profilesRepo = std::make_unique<ProfilesRepo>(db);
+        groupsRepo = std::make_unique<GroupsRepo>(db);
+        routesRepo = std::make_unique<RoutesRepo>(db);
+        settingsRepo = std::make_unique<SettingsRepo>(db);
+        trafficStatsRepo = std::make_unique<TrafficStatsRepo>(statsDb);
+        markersRepo = std::make_unique<MarkersRepo>(db);
+    }
+
+    void DatabaseManager::applyMigrations() {
+        if (!markersRepo->IsMarked(Markers::TunPrivateRangesIPv6)) {
+            auto &ranges = settingsRepo->vpn_private_ranges;
+            // An emptied list opts out of the bypass entirely.
+            if (!ranges.isEmpty()) {
+                const auto before = ranges.size();
+                for (const auto &range : {"fc00::/7", "fe80::/10", "ff00::/8"}) {
+                    const auto subnet = QHostAddress::parseSubnet(range);
+                    if (std::none_of(ranges.cbegin(), ranges.cend(),
+                                     [&subnet](const QString &it) { return QHostAddress::parseSubnet(it) == subnet; }))
+                        ranges << range;
+                }
+                if (ranges.size() != before) settingsRepo->Save();
+            }
+            markersRepo->Mark(Markers::TunPrivateRangesIPv6);
+        }
+        if (!markersRepo->IsMarked(Markers::SimpleDownload5mb)) {
+            // Only the old default: a URL the user chose stays.
+            if (settingsRepo->simple_dl_url == QLatin1String("http://cachefly.cachefly.net/1mb.test")) {
+                settingsRepo->simple_dl_url = QStringLiteral("http://cachefly.cachefly.net/5mb.test");
+                settingsRepo->Save();
+            }
+            markersRepo->Mark(Markers::SimpleDownload5mb);
+        }
+        if (!markersRepo->IsMarked(Markers::UrlTestTimeout5s)) {
+            // 0 already means the core's 5000 ms; longer timeouts stay.
+            if (settingsRepo->url_test_timeout_ms > 0 && settingsRepo->url_test_timeout_ms < 5000) {
+                settingsRepo->url_test_timeout_ms = 5000;
+                settingsRepo->Save();
+            }
+            markersRepo->Mark(Markers::UrlTestTimeout5s);
+        }
+    }
+}

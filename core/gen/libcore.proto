@@ -1,0 +1,382 @@
+syntax = "proto2";
+
+package libcore;
+option go_package = "./;gen";
+
+service LibcoreService {
+  rpc Start(LoadConfigReq) returns (ErrorResp);
+  rpc Stop(EmptyReq) returns (ErrorResp);
+  rpc CheckConfig(LoadConfigReq) returns (ErrorResp);
+  rpc Test(TestReq) returns (TestResp);
+  rpc StopTest(EmptyReq) returns (EmptyResp);
+  rpc QueryURLTest(EmptyReq) returns (QueryURLTestResponse);
+  rpc QueryStats(EmptyReq) returns (QueryStatsResp);
+  rpc QueryConnections(QueryConnectionsReq) returns (QueryConnectionsResp);
+  rpc QueryConnectionCount(EmptyReq) returns (QueryConnectionCountResp);
+  rpc CloseConnections(CloseConnectionsRequest) returns (CloseConnectionsResponse);
+  rpc ListProcesses(EmptyReq) returns (ListProcessesResponse);
+  //
+  rpc IsPrivileged(EmptyReq) returns (IsPrivilegedResponse);
+  //
+  rpc GetDefaultInterface(EmptyReq) returns (GetDefaultInterfaceResponse);
+  //
+  rpc SpeedTest(SpeedTestRequest) returns (SpeedTestResponse);
+  rpc QuerySpeedTest(EmptyReq) returns (QuerySpeedTestResponse);
+  rpc IPTest(IPTestRequest) returns (IPTestResp);
+  rpc QueryIPTest(EmptyReq) returns (QueryIPTestResponse);
+  //
+  rpc GenWgKeyPair(EmptyReq) returns (GenWgKeyPairResponse);
+  //
+  rpc CaptureDiagnostics(DiagnosticsRequest) returns (DiagnosticsResponse);
+  rpc StopDiagnostics(EmptyReq) returns (EmptyResp);
+  //
+  rpc ResolveDomains(ResolveDomainsRequest) returns (ResolveDomainsResponse);
+  rpc ServiceTest(ServiceTestRequest) returns (ServiceTestResponse);
+  rpc QueryServiceTest(EmptyReq) returns (QueryServiceTestResponse);
+  rpc ParseServiceChecks(ParseServiceChecksRequest) returns (ParseServiceChecksResponse);
+  //
+  rpc HttpFetch(HttpFetchRequest) returns (HttpFetchResponse);
+}
+
+message EmptyReq {}
+
+message EmptyResp {}
+
+message ErrorResp {
+  optional string error = 1 [default = ""];
+}
+
+message LoadConfigReq {
+  optional string core_config = 1 [default = ""];
+  optional bool disable_stats = 2 [default = false];
+  optional bool need_extra_process = 3 [default = false];
+  optional string extra_process_path = 4 [default = ""];
+  optional string extra_process_args = 5 [default = ""];
+  optional string extra_process_conf = 6 [default = ""];
+  optional bool extra_no_out = 8 [default = false];
+  reserved 9, 10, 12, 13, 14, 15, 16, 17;
+  reserved "need_xray", "xray_config", "xray_outbound_dns_address", "xray_outbound_dns_strategy", "xray_lazy_start", "xray_idle_seconds", "xray_full_configs", "xray_full_idle_seconds";
+  optional string tun_ipv4_cidr = 11 [default = ""];
+}
+
+message URLTestResp {
+  optional string outbound_tag = 1 [default = ""];
+  optional int32 latency_ms = 2 [default = 0];
+  optional string error = 3 [default = ""];
+  // Failed because the local network did, so the error says nothing about the server.
+  optional bool inconclusive = 4 [default = false];
+  // ScanURLTest only: the Cloudflare data center that served the request, e.g. "FRA"; empty when unknown.
+  optional string colo = 5 [default = ""];
+  // Passed, but freezes under load. Only with TestReq.check_stall, and never in QueryURLTest: it comes after the latency.
+  optional bool stalled = 6 [default = false];
+}
+
+message TestReq {
+  optional string config = 1 [default = ""];
+  repeated string outbound_tags = 2;
+  optional bool use_default_outbound = 3 [default = false];
+  optional string url = 4 [default = ""];
+  optional bool test_current = 5 [default = false];
+  optional int32 max_concurrency = 6 [default = 0];
+  optional int32 test_timeout_ms = 7 [default = 0];
+  reserved 8, 9, 10, 11, 12, 13, 14;
+  reserved "need_xray", "xray_config", "xray_full_configs", "vpn_endpoint_tags", "vpn_status_timeout_ms", "xray_outbound_dns_address", "xray_outbound_dns_strategy";
+  // Whether a server that passes also carries data.
+  optional bool check_stall = 15 [default = false];
+}
+
+message TestResp {
+  repeated URLTestResp results = 1;
+  reserved 2;
+  reserved "vpn_status";
+}
+
+message QueryStatsResp {
+  map<string, int64> ups = 1;
+  map<string, int64> downs = 2;
+}
+
+message QueryConnectionsReq {
+  // The closed_seq of the previous reply; 0 asks for every connection the core still keeps as closed.
+  optional uint64 closed_after = 1 [default = 0];
+}
+
+message QueryConnectionsResp {
+  repeated ConnectionMetaData active = 1;
+  repeated ConnectionMetaData closed = 2;
+  optional uint64 closed_seq = 3 [default = 0];
+}
+
+// Live connections only.
+message QueryConnectionCountResp {
+  optional int32 tcp = 1 [default = 0];
+  optional int32 udp = 2 [default = 0];
+}
+
+message ConnectionMetaData {
+  optional string id = 1 [default = ""];
+  optional int64 created_at = 2 [default = 0];
+  optional int64 upload = 3 [default = 0];
+  optional int64 download = 4 [default = 0];
+  optional string outbound = 5 [default = ""];
+  optional string network = 6 [default = ""];
+  optional string dest = 7 [default = ""];
+  optional string protocol = 8 [default = ""];
+  optional string domain = 9 [default = ""];
+  optional string process = 10 [default = ""];      // basename
+  optional string process_path = 11 [default = ""]; // full path
+  repeated string chain = 12;
+  optional int64 closed_at = 13 [default = 0];       // 0 while live
+  optional string source = 14 [default = ""];        // client address "ip:port", empty when unknown
+  optional string rule = 15 [default = ""];          // matched route rule tag, empty when routed by default
+  optional string rule_item = 16 [default = ""];
+}
+
+message CloseConnectionsRequest {
+  repeated string ids = 1;
+}
+
+message CloseConnectionsResponse {
+  optional int32 closed = 1 [default = 0];
+  optional string error = 2 [default = ""];
+}
+
+message ProcessEntry {
+  optional uint32 pid = 1 [default = 0];
+  optional string name = 2 [default = ""];
+  optional string path = 3 [default = ""];
+  optional string service = 4 [default = ""];
+}
+
+message ListProcessesResponse {
+  repeated ProcessEntry processes = 1;
+  optional string error = 2 [default = ""];
+}
+
+message IsPrivilegedResponse {
+  optional bool has_privilege = 1 [default = false];
+  // Linux: /dev/net/tun opened read-write. Unset elsewhere.
+  optional bool tun_device = 2;
+  // Linux: CAP_NET_ADMIN in the effective set. Unset elsewhere.
+  optional bool net_admin = 3;
+  // Linux: euid 0 and CAP_NET_ADMIN; macOS: euid 0. Unset on Windows.
+  optional bool kill_switch_privilege = 4;
+  // The first failing reason, plain English; empty when nothing failed.
+  optional string detail = 5;
+  // The pid of the process answering; on Windows an elevated core runs apart from the stub Throne started.
+  optional int32 core_pid = 6;
+}
+
+message GetDefaultInterfaceResponse {
+  optional string name = 1 [default = ""];
+  optional int32 index = 2 [default = 0];
+}
+
+message SpeedTestRequest {
+  optional string config = 1 [default = ""];
+  repeated string outbound_tags = 2;
+  optional bool test_current = 3 [default = false];
+  optional bool use_default_outbound = 4 [default = false];
+  optional bool test_download = 5 [default = false];
+  optional bool test_upload = 6 [default = false];
+  optional bool simple_download = 7 [default = false];
+  optional string simple_download_addr = 8 [default = ""];
+  optional int32 timeout_ms = 9 [default = 0];
+  reserved 10, 11, 12, 13, 14, 15, 16;
+  reserved "only_country", "country_concurrency", "need_xray", "xray_config", "xray_full_configs", "xray_outbound_dns_address", "xray_outbound_dns_strategy";
+}
+
+message SpeedTestResult {
+  optional string dl_speed = 1 [default = ""];
+  optional string ul_speed = 2 [default = ""];
+  optional int32 latency = 3 [default = 0];
+  optional string outbound_tag = 4 [default = ""];
+  optional string error = 5 [default = ""];
+  optional string server_name = 6 [default = ""];
+  optional string server_country = 7 [default = ""];
+  optional bool cancelled = 8 [default = false];
+  optional int64 dl_bytes = 9 [default = 0];
+  optional int64 ul_bytes = 10 [default = 0];
+}
+
+message SpeedTestResponse {
+  repeated SpeedTestResult results = 1;
+}
+
+message QuerySpeedTestResponse {
+  optional SpeedTestResult result = 1;
+  optional bool is_running = 2 [default = false];
+}
+
+message QueryURLTestResponse {
+  repeated URLTestResp results = 1;
+}
+
+message IPTestRes {
+  optional string outbound_tag = 1 [default = ""];
+  optional string ip = 2 [default = ""];
+  optional string country_code = 3 [default = ""];
+  optional string error = 4 [default = ""];
+}
+
+message IPTestRequest {
+  optional string config = 1 [default = ""];
+  repeated string outbound_tags = 2;
+  optional bool use_default_outbound = 3 [default = false];
+  optional int32 max_concurrency = 4 [default = 0];
+  optional int32 test_timeout_ms = 5 [default = 0];
+  reserved 6, 7, 8, 9, 10;
+  reserved "need_xray", "xray_config", "xray_full_configs", "xray_outbound_dns_address", "xray_outbound_dns_strategy";
+  optional string provider = 11 [default = ""];
+}
+
+message IPTestResp {
+  repeated IPTestRes results = 1;
+}
+
+message QueryIPTestResponse {
+  repeated IPTestRes results = 1;
+}
+
+message GenWgKeyPairResponse {
+  optional string private_key = 1 [default = ""];
+  optional string public_key = 2 [default = ""];
+  optional string error = 3 [default = ""];
+}
+
+message DiagnosticsAttachment {
+  optional string name = 1 [default = ""];
+  optional bytes data = 2;
+}
+
+message DiagnosticsRequest {
+  optional int32 duration_ms = 1 [default = 0];
+  optional bool contention = 2 [default = false];
+  optional bool trace = 3 [default = false];
+  // Zipped under app/; the core never reads a GUI-supplied path.
+  repeated DiagnosticsAttachment attachments = 4;
+}
+
+message DiagnosticsResponse {
+  optional string error = 1 [default = ""];
+  optional bytes archive = 2;
+}
+
+// Looked up through the Xray instance's DNS client, never the OS resolver.
+message ResolveDomainsRequest {
+  repeated string domains = 1;
+  // An Xray config JSON, started only when no running instance exists.
+  optional string config = 2 [default = ""];
+}
+
+message ResolveDomainsResponse {
+  repeated ResolvedDomain results = 1;
+}
+
+message ResolvedDomain {
+  optional string domain = 1 [default = ""];
+  repeated string addresses = 2;
+  optional string error = 3 [default = ""];
+}
+
+message ServiceTestRequest {
+  optional string config = 1 [default = ""];
+  repeated string outbound_tags = 2;
+  optional bool use_default_outbound = 3 [default = false];
+  optional int32 max_concurrency = 4 [default = 0];
+  optional int32 test_timeout_ms = 5 [default = 0];
+  reserved 6, 7, 8, 9;
+  reserved "need_xray", "xray_config", "xray_full_configs", "xray_outbound_dns_strategy";
+  optional string checks = 10 [default = ""];
+  repeated string only = 11;
+  optional bool skip_ip_info = 12 [default = false];
+  optional bool test_current = 13 [default = false];
+}
+
+message ServiceCheckOutcome {
+  optional string id = 1 [default = ""];
+  optional string name = 2 [default = ""];
+  optional string category = 3 [default = ""];
+  optional string status = 4 [default = ""];
+  optional string region = 5 [default = ""];
+  optional string note = 6 [default = ""];
+}
+
+message ServiceIPInfo {
+  optional string provider = 1 [default = ""];
+  optional string ip = 2 [default = ""];
+  optional string country_code = 3 [default = ""];
+  optional string asn = 4 [default = ""];
+  optional string org = 5 [default = ""];
+  optional string type = 6 [default = ""];
+  optional int32 risk_score = 7 [default = -1];
+  repeated string flags = 8;
+  optional string error = 9 [default = ""];
+}
+
+message ServiceTestResult {
+  optional string outbound_tag = 1 [default = ""];
+  repeated ServiceCheckOutcome checks = 2;
+  repeated ServiceIPInfo ip_info = 3;
+  optional string error = 4 [default = ""];
+}
+
+message ServiceTestResponse {
+  repeated ServiceTestResult results = 1;
+}
+
+message QueryServiceTestResponse {
+  repeated ServiceTestResult results = 1;
+}
+
+message ParseServiceChecksRequest {
+  optional string checks = 1 [default = ""];
+}
+
+message ServiceCategory {
+  optional string id = 1 [default = ""];
+  optional string name = 2 [default = ""];
+  optional string icon = 3 [default = ""];
+}
+
+message ServiceCheckInfo {
+  optional string id = 1 [default = ""];
+  optional string name = 2 [default = ""];
+  optional string category = 3 [default = ""];
+}
+
+message ParseServiceChecksResponse {
+  optional string error = 1 [default = ""];
+  optional int32 version = 2 [default = 0];
+  optional int64 revision = 3 [default = 0];
+  repeated ServiceCategory categories = 4;
+  repeated ServiceCheckInfo checks = 5;
+}
+
+message DataStream {
+  optional string socket = 1 [default = ""];
+  optional bytes token = 2;
+}
+
+message HttpHeader {
+  optional string name = 1 [default = ""];
+  optional bytes value = 2;
+}
+
+message HttpFetchRequest {
+  optional string url = 1 [default = ""];
+  optional string proxy = 2 [default = ""];
+  repeated HttpHeader headers = 3;
+  optional bool insecure = 4 [default = false];
+  optional bool http1_only = 5 [default = false];
+  optional string tls_version = 6 [default = ""];
+  optional int32 idle_timeout_ms = 7 [default = 0];
+  optional DataStream body = 8;
+}
+
+message HttpFetchResponse {
+  optional string error = 1 [default = ""];
+  optional int32 status = 2 [default = 0];
+  repeated HttpHeader headers = 3;
+  optional int64 content_length = 4 [default = -1];
+}

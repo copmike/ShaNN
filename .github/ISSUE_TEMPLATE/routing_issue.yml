@@ -1,0 +1,58 @@
+name: Routing Issue
+description: "Report a routing or DNS issue in ShaNN"
+body:
+  - type: input
+    attributes:
+      label: Linux distribution & desktop / WM
+      description: e.g. Arch Linux (Hyprland / Wayland), Fedora (GNOME), etc.
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: Installation type
+      description: How was ShaNN installed?
+      options:
+        - Arch package (.pkg.tar.zst / PKGBUILD)
+        - Built from source (make)
+        - Other
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: ShaNN version
+      description: Output of `shann --version` and `ShaNNCore --version`.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Description
+      description: Please provide a detailed description of the routing issue.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Routing profile
+      description: |-
+        Please provide the routing profile.
+        Export via `Network Settings -> Routing -> <Profile name> -> Export`.
+      render: shell
+    validations:
+      required: true
+  - type: dropdown
+    attributes:
+      label: Default outbound
+      description: Default outbound of the routing profile.
+      options:
+        - direct
+        - proxy
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: URL list
+      description: |-
+        Please provide URLs for testing.
+        Format: `<URL> - <direct or proxy>`
+      render: shell
+    validations:
+      required: true

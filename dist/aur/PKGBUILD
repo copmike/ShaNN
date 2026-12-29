@@ -1,0 +1,95 @@
+# Maintainer: ShaNN Maintainers
+
+pkgname=shann
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="ShaNN - Linux Qt 6 GUI proxy client (Throne fork using patterniha/Xray-core)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/copmike/ShaNN"
+license=('GPL-3.0-or-later')
+conflicts=('shann-bin' 'shann-git')
+depends=('glibc' 'gcc-libs' 'qt6-base' 'qt6-wayland' 'libxcb' 'wayland' 'sqlite')
+optdepends=(
+    'polkit: grant root privileges to ShaNNCore for TUN mode and kill switch'
+    'glib2: system proxy integration via gsettings'
+    'xdg-desktop-portal: Wayland screen QR capture'
+    'grim: fallback screen QR capture on Hyprland/Wayland'
+)
+makedepends=('cmake' 'ninja' 'gendesk' 'git' 'go' 'protobuf' 'qt6-tools' 'vulkan-headers')
+# Builds from the enclosing local repository checkout when CMakeLists.txt is at ../../CMakeLists.txt.
+# For AUR publishing from a GitHub release tarball, add:
+#   "${pkgname}-${pkgver}.tar.gz::https://github.com/copmike/ShaNN/archive/refs/tags/v${pkgver}.tar.gz"
+# to source=() and update sha256sums=() accordingly.
+source=("${pkgname}.sh")
+sha256sums=('9ca0cb1d9323ae29b78a7a172839fe6d40fc7d84a2068ffd0ff8d3725b59ae55')
+
+_resolve_srcdir() {
+    if [[ -f "${startdir}/../../CMakeLists.txt" ]]; then
+        realpath "${startdir}/../.."
+    elif [[ -d "${srcdir}/ShaNN-${pkgver}" ]]; then
+        echo "${srcdir}/ShaNN-${pkgver}"
+    else
+        echo "Cannot locate source tree" >&2
+        return 1
+    fi
+}
+
+prepare() {
+    local _srcdir
+    _srcdir="$(_resolve_srcdir)"
+
+    gendesk -f -n \
+        --pkgname "${pkgname}" \
+        --pkgdesc "${pkgdesc}" \
+        --name "ShaNN" \
+        --exec "/usr/bin/${pkgname} %U" \
+        --categories 'Network' \
+        --custom="StartupWMClass=${pkgname}" \
+        --custom="MimeType=x-scheme-handler/throne;x-scheme-handler/shann;"
+
+    cd "${_srcdir}/core"
+    export GOBIN="${srcdir}/bin"
+    export PATH="${PATH}:${GOBIN}"
+    export GOTOOLCHAIN=auto
+    go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+    go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
+
+    cd gen
+    protoc -I . --go_out=. --go-grpc_out=. libcore.proto
+}
+
+build() {
+    local _srcdir
+    _srcdir="$(_resolve_srcdir)"
+
+    cmake -B "${srcdir}/build" -S "${_srcdir}" -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/usr \
+        -DNKR_PACKAGE=ON \
+        -DNKR_DESKTOP_EXEC=/usr/bin/shann \
+        -DINPUT_VERSION="${pkgver}" \
+        -W no-dev
+    cmake --build "${srcdir}/build"
+
+    cd "${_srcdir}/core"
+    export GOTOOLCHAIN=auto
+    export CGO_ENABLED=0
+    source ../script/go_core.sh
+    go build -o "${srcdir}/build/ShaNNCore" \
+        -trimpath \
+        -ldflags="${CORE_LDFLAGS}"
+}
+
+package() {
+    local _srcdir
+    _srcdir="$(_resolve_srcdir)"
+
+    install -Dm755 "${srcdir}/build/ShaNN" "${srcdir}/build/ShaNNCore" -t "${pkgdir}/usr/lib/${pkgname}"
+    install -Dm755 "${srcdir}/${pkgname}.sh" "${pkgdir}/usr/bin/${pkgname}"
+    install -Dm644 "${srcdir}/${pkgname}.desktop" -t "${pkgdir}/usr/share/applications"
+    install -Dm644 "${_srcdir}/res/public/Throne.png" "${pkgdir}/usr/share/icons/hicolor/512x512/apps/${pkgname}.png"
+    install -Dm644 "${_srcdir}/res/public/Throne.png" "${pkgdir}/usr/share/pixmaps/${pkgname}.png"
+    install -Dm644 "${_srcdir}/dist/hyprland/hyprland.lua" "${pkgdir}/usr/share/doc/${pkgname}/hyprland.lua"
+    install -Dm644 "${_srcdir}/dist/hyprland/hyprland.conf" "${pkgdir}/usr/share/doc/${pkgname}/hyprland.conf"
+    install -Dm644 "${_srcdir}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

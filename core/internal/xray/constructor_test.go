@@ -1,0 +1,512 @@
+package xray
+
+import (
+	"fmt"
+	"net"
+	"strings"
+	"testing"
+	"time"
+
+	_ "ShaNNCore/internal/distro/all"
+
+	appdns "github.com/xtls/xray-core/app/dns"
+	routingsession "github.com/xtls/xray-core/app/router/session"
+	xnet "github.com/xtls/xray-core/common/net"
+	"github.com/xtls/xray-core/common/session"
+)
+
+func TestCheckXrayConfigPatternihaFeatures(t *testing.T) {
+	cfg := `{
+		"dns": {
+			"servers": ["https://8.8.8.8/dns-query"],
+			"useSystemHosts": true,
+			"skipHostsWhenFakeEnable": true
+		},
+		"outbounds": [
+			{
+				"tag": "proxy",
+				"protocol": "vless",
+				"settings": {
+					"address": "example.com",
+					"port": 443,
+					"id": "11111111-1111-1111-1111-111111111111",
+					"encryption": "none"
+				},
+				"streamSettings": {
+					"network": "raw",
+					"security": "tls",
+					"tlsSettings": {
+						"serverName": "example.com",
+						"fingerprint": "hellochrome_120",
+						"curvePreferences": ["X25519MLKEM768", "X25519"],
+						"enableSessionResumption": true,
+						"tlsHandshakeTimeout": 8000
+					},
+					"sockopt": {
+						"dialMode": "Decoy222.auto.chatgpt.com",
+						"tcpHandshakeTimeout": 5000,
+						"tcpKeepAliveCount": 3,
+						"tcpUserTimeout": 10000,
+						"fallback": {
+							"failedDialFallbackDialerProxy": "direct",
+							"noResponseFallbackDialerProxy": "direct",
+							"noIPFallbackDialerProxy": "direct",
+							"maxBufferSize": 16384,
+							"waitMs": 1500,
+							"passPrimaryConnAddress": true
+						},
+						"happyEyeballs": {
+							"prioritizeIPv6": false,
+							"tryDelayMs": 250,
+							"interleave": 1,
+							"maxConcurrentTry": 4,
+							"successDefinition": "tlsHandshakeComplete",
+							"assuranceFirstInterleave": true
+						}
+					}
+				}
+			},
+			{
+				"tag": "direct",
+				"protocol": "freedom",
+				"settings": {
+					"close": {
+						"timeoutMs": 30,
+						"onTimeout": "pass",
+						"nonHTTP": "pass",
+						"noHost": "pass",
+						"rewriteHost": "example.com",
+						"originalHostHeader": "X-Orig-Host",
+						"setHeaders": {"Connection": "close"},
+						"removeHeaders": ["X-Test"],
+						"removeHeaderSpace": true
+					}
+				},
+				"streamSettings": {
+					"finalmask": {
+						"tcp4": [
+							{"type": "merge", "settings": {"times": 100, "delayMs": 30, "maxBytes": 16384}}
+						],
+						"tcp6": [
+							{"type": "borrow", "settings": {"borrowBytesHex": "0016"}}
+						]
+					},
+					"sockopt": {
+						"dialMode": "oob.0,0;ttl.10"
+					}
+				}
+			}
+		]
+	}`
+	if err := CheckXrayConfig(cfg); err != nil {
+		t.Fatalf("expected patterniha Xray-core config to pass, got: %v", err)
+	}
+}
+
+func TestCheckXrayConfigRejectsAllowInsecure(t *testing.T) {
+	cfg := `{
+		"outbounds": [
+			{
+				"tag": "proxy",
+				"protocol": "vless",
+				"settings": {
+					"address": "example.com",
+					"port": 443,
+					"id": "11111111-1111-1111-1111-111111111111",
+					"encryption": "none"
+				},
+				"streamSettings": {
+					"network": "raw",
+					"security": "tls",
+					"tlsSettings": {
+						"serverName": "example.com",
+						"allowInsecure": true
+					}
+				}
+			}
+		]
+	}`
+	err := CheckXrayConfig(cfg)
+	if err == nil {
+		t.Fatal("expected allowInsecure: true to be rejected by patterniha/Xray-core")
+	}
+	if !strings.Contains(err.Error(), "allowInsecure") {
+		t.Fatalf("expected error mentioning allowInsecure, got: %v", err)
+	}
+}
+
+func customFullConfigJSON(inboundsJSON, extraRuleJSON string) string {
+	return fmt.Sprintf(`{
+		"dns": {
+			"hosts": {
+				"domain:googleapis.cn": "googleapis.com"
+			},
+			"queryStrategy": "UseIP",
+			"servers": [
+				"1.1.1.1",
+				{
+					"address": "1.1.1.1",
+					"domains": [],
+					"port": 53
+				},
+				{
+					"address": "8.8.8.8",
+					"domains": [],
+					"port": 53
+				}
+			]
+		},
+		"inbounds": %s,
+		"outbounds": [
+			{
+				"protocol": "vless",
+				"settings": {
+					"address": "104.16.0.0",
+					"encryption": "none",
+					"flow": "",
+					"id": "11111111-1111-1111-1111-111111111111",
+					"port": 443
+				},
+				"streamSettings": {
+					"finalmask": {
+						"tcp": [
+							{
+								"settings": {
+									"delays": ["0"],
+									"lengths": ["0", "104", "1"],
+									"maxSplit": "0",
+									"packets": "tlshello"
+								},
+								"type": "fragment"
+							},
+							{
+								"settings": {
+									"delays": ["1"],
+									"lengths": ["114", "1"],
+									"maxSplit": "11",
+									"packets": "1-1"
+								},
+								"type": "fragment"
+							}
+						]
+					},
+					"network": "ws",
+					"security": "tls",
+					"tlsSettings": {
+						"cipherSuites": "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA:TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA:TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256:TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256",
+						"fingerprint": "unsafe",
+						"serverName": "example.com"
+					},
+					"wsSettings": {
+						"host": "example.com",
+						"path": "/path"
+					}
+				},
+				"tag": "proxy"
+			},
+			{
+				"protocol": "freedom",
+				"tag": "direct"
+			},
+			{
+				"protocol": "freedom",
+				"settings": {
+					"firewall": [
+						{
+							"action": "block",
+							"delay": 0,
+							"logLevel": "none"
+						}
+					]
+				},
+				"tag": "block"
+			},
+			{
+				"protocol": "dns",
+				"settings": {
+					"userLevel": 12
+				},
+				"tag": "dns-out"
+			}
+		],
+		"remarks": "FI CF",
+		"routing": {
+			"domainStrategy": "IPIfNonMatch",
+			"rules": [
+				%s
+				{
+					"ip": ["1.1.1.1"],
+					"outboundTag": "proxy",
+					"port": "53"
+				},
+				{
+					"ip": ["8.8.8.8"],
+					"outboundTag": "direct",
+					"port": "53"
+				},
+				{
+					"ip": [
+						"10.0.0.0/8",
+						"172.16.0.0/12",
+						"192.168.0.0/16",
+						"169.254.0.0/16",
+						"224.0.0.0/4",
+						"255.255.255.255"
+					],
+					"outboundTag": "direct"
+				}
+			]
+		}
+	}`, inboundsJSON, extraRuleJSON)
+}
+
+func pickFreeLocalPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to reserve local port: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return port
+}
+
+func TestStartPrimaryCustomFullConfigWithMixedInbound(t *testing.T) {
+	port := pickFreeLocalPort(t)
+	inbounds := fmt.Sprintf(`[
+		{
+			"tag": "socks",
+			"listen": "127.0.0.1",
+			"port": %d,
+			"protocol": "mixed",
+			"settings": {
+				"udp": true,
+				"userLevel": 8
+			},
+			"sniffing": {
+				"destOverride": ["http", "tls", "quic"],
+				"enabled": true
+			}
+		}
+	]`, port)
+	cfg := customFullConfigJSON(inbounds, "")
+	inst, tracker, err := StartPrimary(cfg, true, nil)
+	if err != nil {
+		t.Fatalf("StartPrimary failed: %v", err)
+	}
+	defer func() {
+		if tracker != nil {
+			_ = tracker.Close()
+		}
+		_ = inst.Close()
+	}()
+
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 2*time.Second)
+	if err != nil {
+		t.Fatalf("expected mixed inbound to accept TCP on 127.0.0.1:%d, got: %v", port, err)
+	}
+	_ = conn.Close()
+}
+
+func TestCustomFullConfigTunDnsRouting(t *testing.T) {
+	inbounds := `[
+		{
+			"tag": "socks",
+			"listen": "127.0.0.1",
+			"port": 2080,
+			"protocol": "mixed",
+			"settings": {
+				"udp": true,
+				"userLevel": 8
+			},
+			"sniffing": {
+				"destOverride": ["http", "tls", "quic"],
+				"enabled": true
+			}
+		},
+		{
+			"tag": "tun-in",
+			"protocol": "tun",
+			"settings": {
+				"name": "throne-tun",
+				"mtu": 1500,
+				"gateway": ["172.19.0.1/30"],
+				"dns": ["172.19.0.2"],
+				"autoSystemRoutingTable": ["0.0.0.0/0"],
+				"autoSystemDnsToGateway": true,
+				"userLevel": 8
+			},
+			"sniffing": {
+				"destOverride": ["http", "tls", "quic"],
+				"enabled": true
+			}
+		}
+	]`
+	tunDnsRule := `{
+		"type": "field",
+		"inboundTag": ["tun-in"],
+		"port": "53",
+		"outboundTag": "dns-out"
+	},`
+	cfg := customFullConfigJSON(inbounds, tunDnsRule)
+
+	if err := CheckXrayConfig(cfg); err != nil {
+		t.Fatalf("CheckXrayConfig failed: %v", err)
+	}
+	inst, err := CreateXrayInstance(cfg)
+	if err != nil {
+		t.Fatalf("CreateXrayInstance failed: %v", err)
+	}
+	defer func() { _ = inst.Close() }()
+
+	dnsFeature, ok := inst.DNS.(*appdns.DNS)
+	if !ok {
+		t.Fatalf("expected *appdns.DNS, got %T", inst.DNS)
+	}
+	if dnsFeature.MayUseSystemResolver() {
+		t.Fatal("expected MayUseSystemResolver() to be false for custom full config with TUN")
+	}
+
+	tunCtx := session.ContextWithInbound(inst.Ctx, &session.Inbound{
+		Name:   "tun",
+		Tag:    "tun-in",
+		Source: xnet.UDPDestination(xnet.IPAddress([]byte{172, 19, 0, 1}), 49152),
+	})
+	tunCtx = session.ContextWithOutbounds(tunCtx, []*session.Outbound{{
+		Target: xnet.UDPDestination(xnet.IPAddress([]byte{172, 19, 0, 2}), 53),
+	}})
+	route, err := inst.Router.PickRoute(routingsession.AsRoutingContext(tunCtx))
+	if err != nil {
+		t.Fatalf("PickRoute for tun-in DNS failed: %v", err)
+	}
+	if got := route.GetOutboundTag(); got != "dns-out" {
+		t.Fatalf("expected tun-in query to 172.19.0.2:53 to route to dns-out, got %q", got)
+	}
+
+	cfCtx := session.ContextWithInbound(inst.Ctx, &session.Inbound{
+		Name:   "mixed",
+		Tag:    "socks",
+		Source: xnet.UDPDestination(xnet.IPAddress([]byte{127, 0, 0, 1}), 49152),
+	})
+	cfCtx = session.ContextWithOutbounds(cfCtx, []*session.Outbound{{
+		Target: xnet.UDPDestination(xnet.IPAddress([]byte{1, 1, 1, 1}), 53),
+	}})
+	route, err = inst.Router.PickRoute(routingsession.AsRoutingContext(cfCtx))
+	if err != nil {
+		t.Fatalf("PickRoute for 1.1.1.1:53 failed: %v", err)
+	}
+	if got := route.GetOutboundTag(); got != "proxy" {
+		t.Fatalf("expected query to 1.1.1.1:53 on socks inbound to route to proxy, got %q", got)
+	}
+}
+
+func TestCheckXrayConfigHysteria2Gecko(t *testing.T) {
+	cfg := `{
+		"outbounds": [
+			{
+				"tag": "hys-google-warp",
+				"protocol": "hysteria",
+				"settings": {
+					"version": 2,
+					"address": "example.com",
+					"port": 27050
+				},
+				"streamSettings": {
+					"network": "hysteria",
+					"security": "tls",
+					"hysteriaSettings": {
+						"version": 2,
+						"auth": "pbw7o4r5c66t3n05"
+					},
+					"tlsSettings": {
+						"serverName": "domain.com",
+						"alpn": ["h3"],
+						"pinnedPeerCertSha256": "99701234563d361f40d6e12555160721fd13c029a33be67ce6e0698892f11655"
+					},
+					"finalmask": {
+						"udp": [
+							{
+								"type": "salamander",
+								"settings": {
+									"password": "secretpass",
+									"packetSize": "512-1200"
+								}
+							}
+						]
+					}
+				}
+			}
+		]
+	}`
+	if err := CheckXrayConfig(cfg); err != nil {
+		t.Fatalf("CheckXrayConfig failed for Hysteria 2 + Gecko: %v", err)
+	}
+	inst, err := CreateXrayInstance(cfg)
+	if err != nil {
+		t.Fatalf("CreateXrayInstance failed for Hysteria 2 + Gecko: %v", err)
+	}
+	defer func() { _ = inst.Close() }()
+}
+
+func TestCheckXrayConfigHysteria2UdpHopAndQuicParams(t *testing.T) {
+	cfg := `{
+		"outbounds": [
+			{
+				"tag": "hys-hop",
+				"protocol": "hysteria",
+				"settings": {
+					"version": 2,
+					"address": "example.com",
+					"port": 20000
+				},
+				"streamSettings": {
+					"network": "hysteria",
+					"security": "tls",
+					"hysteriaSettings": {
+						"version": 2,
+						"auth": "pbw7o4r5c66t3n05",
+						"udpIdleTimeout": 60
+					},
+					"tlsSettings": {
+						"serverName": "domain.com",
+						"alpn": ["h3"]
+					},
+					"finalmask": {
+						"udp": [
+							{
+								"type": "udphop",
+								"settings": {
+									"mode": "intervalremote",
+									"interval": "15-30",
+									"remotePorts": "20000-30000,40000"
+								}
+							},
+							{
+								"type": "salamander",
+								"settings": {
+									"password": "secretpass",
+									"packetSize": "512-1200"
+								}
+							}
+						],
+						"quicParams": {
+							"brutalUp": "50 mbps",
+							"brutalDown": "100 mbps",
+							"bbrProfile": "aggressive",
+							"disableChromeParrot": true
+						}
+					}
+				}
+			}
+		]
+	}`
+	if err := CheckXrayConfig(cfg); err != nil {
+		t.Fatalf("CheckXrayConfig failed for Hysteria 2 + udphop + quicParams: %v", err)
+	}
+	inst, err := CreateXrayInstance(cfg)
+	if err != nil {
+		t.Fatalf("CreateXrayInstance failed for Hysteria 2 + udphop + quicParams: %v", err)
+	}
+	defer func() { _ = inst.Close() }()
+}
+
