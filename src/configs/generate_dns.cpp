@@ -50,7 +50,16 @@ namespace Configs::gen {
             }
 
             const bool hasScheme = trimmed.contains(QLatin1String("://"));
-            const QUrl url(hasScheme ? trimmed : QStringLiteral("udp://") + trimmed);
+            QString urlInput = trimmed;
+            if (!hasScheme) {
+                const QHostAddress bareIp(trimmed);
+                if (!bareIp.isNull() && bareIp.protocol() == QAbstractSocket::IPv6Protocol) {
+                    urlInput = QStringLiteral("udp://[%1]").arg(trimmed);
+                } else {
+                    urlInput = QStringLiteral("udp://") + trimmed;
+                }
+            }
+            const QUrl url(urlInput);
             if (!url.isValid() || url.host().isEmpty()) {
                 return {trimmed, QString(), false, false};
             }
@@ -60,6 +69,7 @@ namespace Configs::gen {
             if (host.startsWith(u'[') && host.endsWith(u']')) host = host.mid(1, host.size() - 2);
             int port = url.port(0);
             QString path = url.path();
+            const QString query = url.hasQuery() ? url.query(QUrl::FullyEncoded) : QString();
 
             // Upgrade legacy sing-box schemes unsupported by Xray-core.
             if (scheme == QLatin1String("tls")) {
@@ -91,6 +101,7 @@ namespace Configs::gen {
                 address = QStringLiteral("%1://%2").arg(scheme, formattedHost);
                 if (port > 0 && port != defaultPort) address += QStringLiteral(":%1").arg(port);
                 address += (path.isEmpty() || path == QLatin1String("/")) ? QStringLiteral("/dns-query") : path;
+                if (!query.isEmpty()) address += QLatin1Char('?') + query;
             } else if (scheme == QLatin1String("quic+local")) {
                 address = QStringLiteral("quic+local://%1").arg(formattedHost);
                 if (port > 0 && port != 853) address += QStringLiteral(":%1").arg(port);
@@ -105,16 +116,19 @@ namespace Configs::gen {
             return {address, host, false, isDirectLocal};
         }
 
-        QJsonValue xrayDnsServerObject(const QString &address, const QJsonArray &domains = {}, bool skipFallback = false) {
-            if (domains.isEmpty() && !skipFallback) return address;
+        QJsonValue xrayDnsServerObject(const QString &address, const QJsonArray &domains = {},
+                                       bool skipFallback = false, bool finalQuery = false,
+                                       const QString &serverQueryStrategy = {}) {
+            if (domains.isEmpty() && !skipFallback && !finalQuery && serverQueryStrategy.isEmpty()) return address;
             QJsonObject obj{{"address", address}};
             if (!domains.isEmpty()) obj["domains"] = domains;
             if (skipFallback) obj["skipFallback"] = true;
+            if (finalQuery) obj["finalQuery"] = true;
+            if (!serverQueryStrategy.isEmpty()) obj["queryStrategy"] = serverQueryStrategy;
             return obj;
         }
 
-        QString queryStrategy(bool disableV6) {
-            if (disableV6) return QStringLiteral("UseIPv4");
+        QString globalQueryStrategy() {
             const auto s = dataManager->settingsRepo->resolve_domain_strategy.trimmed().toLower();
             if (s == "ipv4_only") return QStringLiteral("UseIPv4");
             if (s == "ipv6_only") return QStringLiteral("UseIPv6");
@@ -194,6 +208,20 @@ namespace Configs::gen {
                 QString::fromLatin1(kDefaultDirectLocalDns), true);
         }
 
+        const QString baseStrategy = globalQueryStrategy();
+        const bool bothDisableV6 = ctx.dns.remote_dns_disable_ipv6 && ctx.dns.direct_dns_disable_ipv6;
+        const QString effectiveGlobalStrategy = (bothDisableV6 && baseStrategy != QLatin1String("UseIPv6"))
+                                                    ? QStringLiteral("UseIPv4")
+                                                    : baseStrategy;
+        const QString remoteStrategy =
+            (ctx.dns.remote_dns_disable_ipv6 && effectiveGlobalStrategy != QLatin1String("UseIPv4"))
+                ? QStringLiteral("UseIPv4")
+                : QString();
+        const QString directStrategy =
+            (ctx.dns.direct_dns_disable_ipv6 && effectiveGlobalStrategy != QLatin1String("UseIPv4"))
+                ? QStringLiteral("UseIPv4")
+                : QString();
+
         // IP-addressed direct encrypted bootstrap server for resolving proxy/DoH server hostnames without circular dependencies.
         const QString bootstrapAddress =
             (directPrimary.isDirectLocal && !directPrimary.isLocalSystem && isIpLiteral(directPrimary.host))
@@ -211,21 +239,24 @@ namespace Configs::gen {
         QJsonArray servers;
 
         // Bootstrap proxy & DoH server hostnames directly over encrypted DoH (+local) so TUN mode never deadlocks.
+        // skipFallback + finalQuery ensures normal queries never use this server and bootstrap queries never fall back into proxy.
         if (!bootstrapDomains.isEmpty()) {
             QStringList sorted = bootstrapDomains.values();
             sorted.sort();
             QJsonArray domainRules;
             for (const auto &d : sorted) domainRules.append(QStringLiteral("full:") + d);
-            servers.append(xrayDnsServerObject(bootstrapAddress, domainRules, true));
+            servers.append(xrayDnsServerObject(bootstrapAddress, domainRules, true, true, directStrategy));
         }
 
+        // Routed domain groups must set skipFallback: true so Xray never treats a direct-domain server as a default fallback ahead of remoteServers.
         if (ctx.dns.enable_dns_routing && ctx.routeProfile != nullptr) {
             for (const auto &group : ctx.routeProfile->get_routed_sites()) {
                 QJsonArray domains;
                 for (const auto &site : group.sites) domains.append(site);
                 if (domains.isEmpty()) continue;
                 const QString targetAddr = group.direct ? directPrimary.address : remoteServers.first().address;
-                servers.append(xrayDnsServerObject(targetAddr, domains));
+                const QString targetStrategy = group.direct ? directStrategy : remoteStrategy;
+                servers.append(xrayDnsServerObject(targetAddr, domains, true, false, targetStrategy));
             }
         }
 
@@ -233,18 +264,18 @@ namespace Configs::gen {
         QSet<QString> appendedUnscoped;
         if (defaultIsDirect) {
             appendedUnscoped.insert(directPrimary.address);
-            servers.append(xrayDnsServerObject(directPrimary.address));
+            servers.append(xrayDnsServerObject(directPrimary.address, {}, false, false, directStrategy));
         } else {
             for (const auto &s : remoteServers) {
                 if (appendedUnscoped.contains(s.address)) continue;
                 appendedUnscoped.insert(s.address);
-                servers.append(xrayDnsServerObject(s.address));
+                servers.append(xrayDnsServerObject(s.address, {}, false, false, remoteStrategy));
             }
         }
 
         QJsonObject dnsObj{
             {"servers", servers},
-            {"queryStrategy", queryStrategy(ctx.dns.remote_dns_disable_ipv6)},
+            {"queryStrategy", effectiveGlobalStrategy},
         };
         if (dataManager->settingsRepo->dns_use_system_hosts) dnsObj["useSystemHosts"] = true;
         if (dataManager->settingsRepo->dns_skip_hosts_when_fake_enable) dnsObj["skipHostsWhenFakeEnable"] = true;

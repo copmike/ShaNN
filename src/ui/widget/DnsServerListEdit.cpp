@@ -559,11 +559,17 @@ QString DnsServerListEdit::servers() const {
 }
 
 void DnsServerListEdit::setPresets(const QStringList &presets) {
-    presetServers = Configs::SplitDnsAddresses(presets.join(QLatin1Char(',')));
+    presetServers.clear();
+    for (const auto &address : Configs::SplitDnsAddresses(presets.join(QLatin1Char(',')))) {
+        if (!presetServers.contains(address)) presetServers << address;
+    }
 }
 
 void DnsServerListEdit::setRecent(const QStringList &history) {
-    recentServers = Configs::SplitDnsAddresses(history.join(QLatin1Char(',')));
+    recentServers.clear();
+    for (const auto &address : Configs::SplitDnsAddresses(history.join(QLatin1Char(',')))) {
+        if (!recentServers.contains(address)) recentServers << address;
+    }
 }
 
 void DnsServerListEdit::setPrimaryNote(const bool shown) {
@@ -746,12 +752,13 @@ void DnsServerListEdit::fillAddMenu() {
         connect(action, &QAction::triggered, this, [this, address] { addServers({address}); });
     };
     for (const auto &preset : std::as_const(presetServers)) {
-        if (!addresses.contains(preset)) offer(preset);
+        if (!addresses.contains(preset) && !offered.contains(preset)) offer(preset);
     }
     QStringList recent;
     for (const auto &address : std::as_const(recentServers)) {
         if (recent.size() == dnsListRecentLimit) break;
-        if (addresses.contains(address) || offered.contains(address) || !Configs::DnsAddressListProblem(address).isEmpty()) continue;
+        if (addresses.contains(address) || offered.contains(address) || recent.contains(address) ||
+            !Configs::DnsAddressListProblem(address).isEmpty()) continue;
         recent << address;
     }
     if (!recent.isEmpty()) {

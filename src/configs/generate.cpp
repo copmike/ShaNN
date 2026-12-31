@@ -116,6 +116,14 @@ namespace Configs {
         }
 
         void ensureCustomFullConfigTunDns(QJsonObject &conf, BuildContext &ctx, const QString &tunTag) {
+            // Expose custom config outbounds to buildDNSSection() so domain-based proxy outbounds get +local bootstrap entries.
+            const QString existingOutboundsKey = findKeyCI(conf, QStringLiteral("outbounds"));
+            const QJsonArray savedCtxOutbounds = ctx.outbounds;
+            if (!existingOutboundsKey.isEmpty() && conf.value(existingOutboundsKey).isArray()) {
+                ctx.outbounds = conf.value(existingOutboundsKey).toArray();
+            }
+            const auto restoreOutbounds = qScopeGuard([&] { ctx.outbounds = savedCtxOutbounds; });
+
             // Ensure dns exists and contains no local/system resolver entries.
             const QString dnsKey = findKeyCI(conf, QStringLiteral("dns"));
             if (dnsKey.isEmpty() || !conf.value(dnsKey).isObject()) {

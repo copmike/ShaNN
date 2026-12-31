@@ -84,19 +84,28 @@ namespace Configs
         }
 
         const bool hasScheme = raw.contains(QLatin1String("://"));
-        const QUrl url(hasScheme ? raw : QStringLiteral("udp://") + raw);
+        QString urlInput = raw;
+        if (!hasScheme) {
+            const QHostAddress bareIp(raw);
+            if (!bareIp.isNull() && bareIp.protocol() == QAbstractSocket::IPv6Protocol) {
+                urlInput = QStringLiteral("udp://[%1]").arg(raw);
+            } else {
+                urlInput = QStringLiteral("udp://") + raw;
+            }
+        }
+        const QUrl url(urlInput);
         if (!url.isValid() || url.host().isEmpty()) {
             return fail(QCoreApplication::translate("Validation", "Invalid DNS server address."));
         }
         const QString scheme = url.scheme().toLower();
         if (scheme == QLatin1String("tls")) {
-            return fail(QCoreApplication::translate("Validation", "DNS-over-TLS (tls://) is not supported by Xray; use https:// (DoH) or quic+local:// (DoQ)."));
+            return fail(QCoreApplication::translate("Validation", "DNS-over-TLS (tls://) is not supported by Xray; use https:// (DoH)."));
         }
         if (scheme == QLatin1String("quic")) {
-            return fail(QCoreApplication::translate("Validation", "Use quic+local:// for DNS-over-QUIC in Xray."));
+            return fail(QCoreApplication::translate("Validation", "Use https:// (DoH) or quic+local:// for DNS-over-QUIC in Xray."));
         }
         if (scheme == QLatin1String("h3")) {
-            return fail(QCoreApplication::translate("Validation", "Use https:// or quic+local:// instead of h3:// in Xray."));
+            return fail(QCoreApplication::translate("Validation", "Use https:// (DoH) instead of h3:// in Xray."));
         }
         static const QStringList kSchemes = {
             QStringLiteral("udp"),       QStringLiteral("udp+local"),
@@ -122,9 +131,16 @@ namespace Configs
         if (const auto hostErr = Validation::Host(host); !hostErr.isEmpty()) return fail(hostErr);
 
         const bool isDohScheme = scheme.startsWith(QLatin1String("https")) || scheme.startsWith(QLatin1String("h2c"));
-        const QString path = url.path();
+        QString path = url.path();
         if (!path.isEmpty() && path != QLatin1String("/") && !isDohScheme) {
             return fail(QCoreApplication::translate("Validation", "Only https:// and h2c:// DNS addresses take a path."));
+        }
+        if (url.hasQuery() && !isDohScheme) {
+            return fail(QCoreApplication::translate("Validation", "Only https:// and h2c:// DNS addresses take a query string."));
+        }
+        if (isDohScheme && url.hasQuery()) {
+            if (path.isEmpty()) path = QStringLiteral("/dns-query");
+            path += QLatin1Char('?') + url.query(QUrl::FullyEncoded);
         }
 
         parsed.type = scheme;

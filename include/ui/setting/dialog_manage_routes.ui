@@ -259,7 +259,7 @@
           <item row="0" column="0" alignment="Qt::AlignmentFlag::AlignTop">
            <widget class="QLabel" name="label_9">
             <property name="toolTip">
-             <string>Remote DNS servers (DoH/DoQ/TCP/UDP), e.g. https://1.1.1.1/dns-query or https://8.8.8.8/dns-query.</string>
+             <string>Remote DNS servers (DoH/TCP/UDP), e.g. https://1.1.1.1/dns-query or https://8.8.8.8/dns-query.</string>
             </property>
             <property name="text">
              <string>Remote DNS</string>

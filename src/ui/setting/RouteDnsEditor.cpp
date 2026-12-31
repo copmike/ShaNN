@@ -21,8 +21,8 @@ namespace DnsServerHistory {
             "https://1.1.1.1/dns-query",
             "https://8.8.8.8/dns-query",
             "https://9.9.9.9/dns-query",
-            "https+local://1.1.1.1/dns-query",
-            "quic+local://dns.adguard-dns.com",
+            "https://dns.quad9.net/dns-query",
+            "https://dns.adguard-dns.com/dns-query",
         };
         return presets;
     }
@@ -70,7 +70,7 @@ RouteDnsEditor::RouteDnsEditor(const Configs::RouteProfile& profile, QWidget* pa
     auto* grid = new QGridLayout(fields);
     grid->setContentsMargins(0, 0, 0, 0);
 
-    const QString serverHint = tr("DNS servers, e.g. https://1.1.1.1/dns-query, https+local://1.1.1.1/dns-query, or quic+local://dns.adguard-dns.com.");
+    const QString serverHint = tr("DNS servers, e.g. https://1.1.1.1/dns-query or https+local://1.1.1.1/dns-query.");
     const auto& settings = *Configs::dataManager->settingsRepo;
 
     auto* remoteLabel = new QLabel(tr("Remote DNS"), fields);

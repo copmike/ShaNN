@@ -7,15 +7,18 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	_ "ShaNNCore/internal/distro/all"
 
 	appdns "github.com/xtls/xray-core/app/dns"
+	dnstypes "github.com/xtls/xray-core/app/dns/types"
 	routingsession "github.com/xtls/xray-core/app/router/session"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 func TestCheckXrayConfigPatternihaFeatures(t *testing.T) {
@@ -662,15 +665,29 @@ func TestProcessBypassRoutingRule(t *testing.T) {
 func TestTunDnsSecureDefaults(t *testing.T) {
 	cfg := `{
 		"dns": {
-			"queryStrategy": "UseIPv4",
+			"queryStrategy": "UseIP",
 			"servers": [
 				{
 					"address": "https+local://1.1.1.1/dns-query",
 					"domains": ["full:example.com"],
-					"skipFallback": true
+					"skipFallback": true,
+					"finalQuery": true,
+					"queryStrategy": "UseIPv4"
 				},
-				"https://1.1.1.1/dns-query",
-				"https://8.8.8.8/dns-query"
+				{
+					"address": "https+local://1.1.1.1/dns-query",
+					"domains": ["domain:direct-only.example"],
+					"skipFallback": true,
+					"queryStrategy": "UseIPv4"
+				},
+				{
+					"address": "https://1.1.1.1/dns-query",
+					"queryStrategy": "UseIPv4"
+				},
+				{
+					"address": "https://8.8.8.8/dns-query",
+					"queryStrategy": "UseIPv4"
+				}
 			]
 		},
 		"inbounds": [
@@ -755,6 +772,109 @@ func TestTunDnsSecureDefaults(t *testing.T) {
 	}
 	if got := route.GetOutboundTag(); got != "dns-out" {
 		t.Fatalf("expected tun-in port 53 to route to dns-out, got %q", got)
+	}
+}
+
+func startStubUDPDNSServer(t *testing.T, replyIP [4]byte, hits *atomic.Int32) string {
+	t.Helper()
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.ListenPacket: %v", err)
+	}
+	t.Cleanup(func() { _ = pc.Close() })
+
+	go func() {
+		buf := make([]byte, 512)
+		for {
+			n, addr, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			var parser dnsmessage.Parser
+			hdr, err := parser.Start(buf[:n])
+			if err != nil {
+				continue
+			}
+			q, err := parser.Question()
+			if err != nil {
+				continue
+			}
+			hits.Add(1)
+			b := dnsmessage.NewBuilder(nil, dnsmessage.Header{
+				ID:                 hdr.ID,
+				Response:           true,
+				RecursionAvailable: true,
+				RecursionDesired:   hdr.RecursionDesired,
+				RCode:              dnsmessage.RCodeSuccess,
+			})
+			_ = b.StartQuestions()
+			_ = b.Question(q)
+			_ = b.StartAnswers()
+			if q.Type == dnsmessage.TypeA {
+				_ = b.AResource(
+					dnsmessage.ResourceHeader{Name: q.Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60},
+					dnsmessage.AResource{A: replyIP},
+				)
+			}
+			if resp, err := b.Finish(); err == nil {
+				_, _ = pc.WriteTo(resp, addr)
+			}
+		}
+	}()
+	return pc.LocalAddr().String()
+}
+
+func TestTunDnsScopedDirectDoesNotLeakUnmatchedDomains(t *testing.T) {
+	var directHits, remoteHits atomic.Int32
+	directAddr := startStubUDPDNSServer(t, [4]byte{10, 20, 30, 40}, &directHits)
+	remoteAddr := startStubUDPDNSServer(t, [4]byte{93, 184, 216, 34}, &remoteHits)
+
+	cfg := fmt.Sprintf(`{
+		"dns": {
+			"queryStrategy": "UseIPv4",
+			"servers": [
+				{
+					"address": "udp+local://%s",
+					"domains": ["domain:direct.test"],
+					"skipFallback": true
+				},
+				"udp+local://%s"
+			]
+		},
+		"outbounds": [
+			{"tag": "direct", "protocol": "freedom"}
+		]
+	}`, directAddr, remoteAddr)
+
+	inst, err := CreateXrayInstance(cfg)
+	if err != nil {
+		t.Fatalf("CreateXrayInstance: %v", err)
+	}
+	defer func() { _ = inst.Close() }()
+
+	ips, _, err := inst.DNS.LookupIP(inst.Ctx, "unmatched.example", dnstypes.IPOption{IPv4Enable: true, IPv6Enable: false})
+	if err != nil {
+		t.Fatalf("LookupIP(unmatched.example): %v", err)
+	}
+	if len(ips) == 0 || ips[0].String() != "93.184.216.34" {
+		t.Fatalf("unmatched.example resolved to %v, want 93.184.216.34", ips)
+	}
+	if got := directHits.Load(); got != 0 {
+		t.Fatalf("DNS leak: scoped direct DNS server received %d queries for unmatched domain", got)
+	}
+	if remoteHits.Load() == 0 {
+		t.Fatal("expected remote DNS server to handle unmatched.example")
+	}
+
+	directIPs, _, err := inst.DNS.LookupIP(inst.Ctx, "app.direct.test", dnstypes.IPOption{IPv4Enable: true, IPv6Enable: false})
+	if err != nil {
+		t.Fatalf("LookupIP(app.direct.test): %v", err)
+	}
+	if len(directIPs) == 0 || directIPs[0].String() != "10.20.30.40" {
+		t.Fatalf("app.direct.test resolved to %v, want 10.20.30.40", directIPs)
+	}
+	if directHits.Load() == 0 {
+		t.Fatal("expected scoped direct DNS server to handle app.direct.test")
 	}
 }
 
