@@ -381,18 +381,38 @@ namespace {
                 proc.iconName = desktopIt->iconName;
             }
             const bool plumbing = isSystemPlumbingProcess(proc.name, proc.path);
-            const bool hasDesktopOrIcon = desktopIt != desktopApps.cend() ||
-                                          QIcon::hasThemeIcon(proc.name) ||
-                                          QIcon::hasThemeIcon(proc.name.toLower());
             const bool inUserAppLocation = proc.path.startsWith(QLatin1String("/opt/")) ||
                                            proc.path.startsWith(QLatin1String("/home/")) ||
                                            proc.path.startsWith(QLatin1String("/app/")) ||
                                            proc.path.startsWith(QLatin1String("/tmp/.mount_"));
-            proc.isDesktopApp = !plumbing && (hasDesktopOrIcon || inUserAppLocation || proc.isActiveNetwork);
+            // QIcon::hasThemeIcon is GUI-thread-only and refined on the UI thread in refreshProcesses().
+            proc.isDesktopApp = !plumbing && (desktopIt != desktopApps.cend() || inUserAppLocation || proc.isActiveNetwork);
             result.processes.append(proc);
         }
 
         return result;
+    }
+
+    QString ruleValidationError(const QString &rule) {
+        if (rule.isEmpty()) return {};
+        bool allSlashes = true;
+        for (const QChar ch : rule) {
+            if (ch != QLatin1Char('/')) allSlashes = false;
+            if (ch.unicode() < 0x20 || ch.unicode() == 0x7f) {
+                return QCoreApplication::translate("DialogProcessBypass",
+                                                   "Control characters are not allowed in process bypass rules.");
+            }
+        }
+        if (allSlashes) {
+            return QCoreApplication::translate("DialogProcessBypass",
+                                               "\"/\" would bypass every process on the system and is not allowed.");
+        }
+        const QString lower = rule.toLower();
+        if (lower == QLatin1String("self/") || lower == QLatin1String("xray/")) {
+            return QCoreApplication::translate("DialogProcessBypass",
+                                               "\"%1\" is a reserved Xray matcher token and is not allowed.").arg(rule);
+        }
+        return {};
     }
 } // namespace
 
@@ -1270,6 +1290,10 @@ DialogProcessBypass::DialogProcessBypass(QWidget *parent)
     setupUi();
     applyTheme();
     connect(themeManager(), &ThemeManager::themeChanged, this, [this] { applyTheme(); });
+    if (Engine::host() != nullptr && Engine::host()->connection() != nullptr) {
+        connect(Engine::host()->connection(), &Engine::ConnectionManager::connectionStateChanged,
+                this, [this] { syncFooterAndButtons(); });
+    }
 
     // Restore saved size cleanly within screen bounds.
     QSize initialSize(920, 600);
@@ -1747,8 +1771,13 @@ void DialogProcessBypass::refreshProcesses() {
             self->m_runningProcesses = scanned.processes;
             self->m_usedFallbackScan = scanned.usedFallback;
 
-            // Learn known paths for any running processes so scope cycling works seamlessly.
-            for (const auto &proc : self->m_runningProcesses) {
+            // Refine desktop app classification safely on the UI thread where QIcon::hasThemeIcon is valid,
+            // and learn known paths so scope cycling works seamlessly.
+            for (auto &proc : self->m_runningProcesses) {
+                if (!proc.isDesktopApp && !isSystemPlumbingProcess(proc.name, proc.path) &&
+                    (QIcon::hasThemeIcon(proc.name) || QIcon::hasThemeIcon(proc.name.toLower()))) {
+                    proc.isDesktopApp = true;
+                }
                 if (!proc.path.isEmpty()) {
                     if (!self->m_ruleKnownPaths.contains(proc.name)) {
                         self->m_ruleKnownPaths.insert(proc.name, proc.path);
@@ -1779,6 +1808,10 @@ void DialogProcessBypass::onFilterChanged(int) {
 void DialogProcessBypass::onAddManualRule() {
     const QString entry = normalizeRuleInput(m_manualInput->text());
     if (entry.isEmpty()) return;
+    if (const QString err = ruleValidationError(entry); !err.isEmpty()) {
+        m_footerStatusLabel->setText(err);
+        return;
+    }
     addRule(entry, scopeOfRule(entry) == RuleScope::Path ? entry : QString());
     m_manualInput->clear();
 }
@@ -1804,6 +1837,7 @@ QString DialogProcessBypass::knownPathForRule(const QString &rule) const {
 void DialogProcessBypass::addRule(const QString &rule, const QString &knownPath) {
     const QString normalized = normalizeRuleInput(rule);
     if (normalized.isEmpty()) return;
+    if (!ruleValidationError(normalized).isEmpty()) return;
     if (!knownPath.isEmpty()) {
         m_ruleKnownPaths.insert(normalized, knownPath);
         m_ruleKnownPaths.insert(QFileInfo(knownPath).fileName(), knownPath);

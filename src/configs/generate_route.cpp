@@ -94,6 +94,20 @@ namespace Configs::gen {
         for (const auto &raw : settings.process_bypass_list) {
             const QString entry = raw.trimmed();
             if (entry.isEmpty() || seen.contains(entry)) continue;
+            // Reject root slash (matches every Linux process), Xray special tokens, and control chars.
+            bool allSlashes = true;
+            bool hasControl = false;
+            for (const QChar ch : entry) {
+                if (ch != QLatin1Char('/')) allSlashes = false;
+                if (ch.unicode() < 0x20 || ch.unicode() == 0x7f) {
+                    hasControl = true;
+                    break;
+                }
+            }
+            const QString lower = entry.toLower();
+            if (allSlashes || hasControl || lower == QLatin1String("self/") || lower == QLatin1String("xray/")) {
+                continue;
+            }
             seen.insert(entry);
             out.append(entry);
         }
