@@ -7,6 +7,11 @@ on:
     tags:
       - 'v*'
   pull_request:
+    paths-ignore:
+      - 'README.md'
+      - 'AGENTS.md'
+      - 'LICENSE'
+      - '.github/ISSUE_TEMPLATE/**'
   workflow_dispatch:
     inputs:
       publish:
@@ -18,6 +23,10 @@ on:
           - release
         default: none
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
 jobs:
   changelog:
     permissions:
@@ -25,26 +34,31 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
+      should_build: ${{ steps.version.outputs.should_build }}
       should_publish: ${{ steps.version.outputs.should_publish }}
       is_prerelease: ${{ steps.version.outputs.is_prerelease }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Read version from CHANGELOG.md
+      - name: Read version & decide jobs
         id: version
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
           DISPATCH_PUBLISH: ${{ inputs.publish }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
           version=$(awk '{ sub(/\r$/, "") } /^#### / { print substr($0, 6); exit }' CHANGELOG.md | xargs)
           if [[ ! "$version" =~ ^[0-9A-Za-z][0-9A-Za-z._+-]*$ ]]; then
             echo "::error::CHANGELOG.md's first '#### ' heading is '$version', not a valid version"
             exit 1
           fi
+
+          should_build=true
           should_publish=false
           is_prerelease=false
+
           if [ "$EVENT_NAME" = "push" ] && [ "$REF_TYPE" = "tag" ]; then
             expected_tag="v${version}"
             if [ "$REF_NAME" != "$expected_tag" ]; then
@@ -55,14 +69,31 @@ jobs:
             if [[ "$version" == *-* ]]; then
               is_prerelease=true
             fi
+          elif [ "$EVENT_NAME" = "push" ] && [ "$REF_TYPE" = "branch" ]; then
+            # Avoid duplicating the entire build when main and a release tag (v*) are pushed together.
+            if git ls-remote --tags origin 'refs/tags/v*' | awk '{print $1}' | grep -qx "$GITHUB_SHA"; then
+              echo "Commit $GITHUB_SHA is already tagged with v*; skipping duplicate branch build."
+              should_build=false
+            elif [[ -n "$BEFORE_SHA" && ! "$BEFORE_SHA" =~ ^0+$ ]]; then
+              git fetch --no-tags --depth=1 origin "$BEFORE_SHA" 2>/dev/null || true
+              if git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+                changed=$(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA")
+                if [ -n "$changed" ] && ! printf '%s\n' "$changed" | grep -qvE '^(README\.md|AGENTS\.md|LICENSE|\.github/ISSUE_TEMPLATE/)'; then
+                  echo "Docs-only push on branch; skipping build."
+                  should_build=false
+                fi
+              fi
+            fi
           elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$DISPATCH_PUBLISH" ] && [ "$DISPATCH_PUBLISH" != "none" ]; then
             should_publish=true
             if [ "$DISPATCH_PUBLISH" = "prerelease" ]; then
               is_prerelease=true
             fi
           fi
-          echo "Version: $version (publish=$should_publish, prerelease=$is_prerelease)"
+
+          echo "Version: $version (build=$should_build, publish=$should_publish, prerelease=$is_prerelease)"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "should_build=$should_build" >> "$GITHUB_OUTPUT"
           echo "should_publish=$should_publish" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=$is_prerelease" >> "$GITHUB_OUTPUT"
       - name: Validate release notes and tag
@@ -83,6 +114,8 @@ jobs:
 
   test-go:
     name: Build & test ShaNNCore
+    needs: changelog
+    if: needs.changelog.outputs.should_build == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -98,7 +131,14 @@ jobs:
           cache-dependency-path: core/go.sum
       - name: Install protoc
         run: sudo apt-get update -qq && sudo apt-get install -y protobuf-compiler
+      - name: Cache protobuf Go plugins
+        id: cache-gobin
+        uses: actions/cache@v4
+        with:
+          path: build/gobin
+          key: gobin-${{ runner.os }}-protoc-gen-go-v1.36.12-grpc-v1.6.2
       - name: Install protobuf Go plugins
+        if: steps.cache-gobin.outputs.cache-hit != 'true'
         run: |
           mkdir -p build/gobin
           (cd core && GOBIN="$PWD/../build/gobin" go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12)
@@ -110,12 +150,20 @@ jobs:
       - name: Run Go tests
         working-directory: core
         run: go test -v ./...
+      - name: Upload ShaNNCore binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: shann-core-linux-amd64
+          path: build/core/ShaNNCore
+          retention-days: 1
+          if-no-files-found: error
 
   build-arch:
     name: Build Arch Linux package (x86_64)
     needs:
       - changelog
       - test-go
+    if: needs.changelog.outputs.should_build == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-24.04
@@ -123,22 +171,23 @@ jobs:
       image: archlinux:base-devel
     env:
       VERSION: ${{ needs.changelog.outputs.version }}
-      GOTOOLCHAIN: auto
     steps:
       - name: Install Arch build dependencies
         run: |
           pacman -Syu --noconfirm --needed \
-            binutils cmake git go ninja protobuf python qt6-base qt6-tools qt6-wayland sqlite vulkan-headers zstd
+            binutils cmake git ninja python qt6-base qt6-tools qt6-wayland sqlite vulkan-headers zstd
       - name: Checkout
         uses: actions/checkout@v4
       - name: Configure git safe.directory
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: Build ShaNNCore
+      - name: Download ShaNNCore binary
+        uses: actions/download-artifact@v4
+        with:
+          name: shann-core-linux-amd64
+          path: build/core
+      - name: Verify ShaNNCore binary
         run: |
-          mkdir -p build/gobin
-          (cd core && GOBIN="$PWD/../build/gobin" go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12)
-          (cd core && GOBIN="$PWD/../build/gobin" go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2)
-          PATH="$PWD/build/gobin:$PATH" GOOS=linux GOARCH=amd64 DEST="$PWD/build/core" bash script/build_go.sh
+          chmod +x build/core/ShaNNCore
           ./build/core/ShaNNCore --version
       - name: Configure & build ShaNN
         run: |
