@@ -706,6 +706,7 @@ QToolButton::menu-indicator {
     </property>
     <addaction name="menu_basic_settings"/>
     <addaction name="menu_routing_settings"/>
+    <addaction name="menu_process_bypass"/>
     <addaction name="menu_vpn_settings"/>
     <addaction name="menu_preset_settings"/>
     <addaction name="menu_integration_settings"/>
@@ -912,6 +913,11 @@ QToolButton::menu-indicator {
   <action name="menu_routing_settings">
    <property name="text">
     <string>Network Settings</string>
+   </property>
+  </action>
+  <action name="menu_process_bypass">
+   <property name="text">
+    <string>Process Bypass</string>
    </property>
   </action>
   <action name="menu_add_from_clipboard">

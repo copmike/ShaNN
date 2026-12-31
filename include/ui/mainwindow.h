@@ -160,6 +160,8 @@ private slots:
 
     void on_menu_routing_settings_triggered();
 
+    void on_menu_process_bypass_triggered();
+
     void on_menu_vpn_settings_triggered();
 
     void on_menu_preset_settings_triggered();

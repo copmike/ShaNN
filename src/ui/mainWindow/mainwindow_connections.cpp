@@ -8,7 +8,9 @@
 #include "include/database/SettingsRepo.h"
 #include "include/engine/EditLocks.h"
 #include "include/engine/services/RouteService.h"
+#include "include/engine/services/SettingsService.h"
 #include "include/engine/services/StatsService.h"
+#include "include/ui/setting/dialog_process_bypass.h"
 #include "include/global/Common.h"
 #include "include/global/LocalNetwork.hpp"
 #include "include/global/RunningProfiles.hpp"
@@ -894,6 +896,52 @@ void MainWindow::onConnectionContextMenu(const QPoint& pos)
         connect(menu.addAction(label), &QAction::triggered, this, [this, ids] { closeConnections(ids); });
     };
 
+    auto addGlobalBypassAction = [&](const QString& procName, const QString& procPath) {
+        if (procName.isEmpty()) return;
+        const auto &settings = *Configs::dataManager->settingsRepo;
+        bool alreadyBypassed = false;
+        for (const QString &rule : settings.process_bypass_list) {
+            if (DialogProcessBypass::ruleMatchesProcess(rule, procName, procPath)) {
+                alreadyBypassed = true;
+                break;
+            }
+        }
+        const QString label = alreadyBypassed
+            ? tr("Remove \"%1\" from process bypass").arg(EscapeMnemonic(procName))
+            : tr("Always bypass proxy for \"%1\" (all modes)").arg(EscapeMnemonic(procName));
+        connect(menu.addAction(label), &QAction::triggered, this, [this, procName, procPath, alreadyBypassed, showTip] {
+            const Configs::SettingsValues snapshot = *Configs::dataManager->settingsRepo;
+            Configs::SettingsValues proposed = snapshot;
+            if (alreadyBypassed) {
+                QStringList kept;
+                for (const QString &rule : proposed.process_bypass_list) {
+                    if (DialogProcessBypass::scopeOfRule(rule) != DialogProcessBypass::RuleScope::Folder &&
+                        DialogProcessBypass::ruleMatchesProcess(rule, procName, procPath)) {
+                        continue;
+                    }
+                    kept.append(rule);
+                }
+                if (kept.size() == proposed.process_bypass_list.size()) {
+                    on_menu_process_bypass_triggered();
+                    return;
+                }
+                proposed.process_bypass_list = kept;
+            } else {
+                proposed.process_bypass_enable = true;
+                if (!proposed.process_bypass_list.contains(procName)) {
+                    proposed.process_bypass_list.prepend(procName);
+                }
+            }
+            if (const auto error = Engine::SettingsService::ApplyEdit(snapshot, proposed, {.interactive = true})) {
+                MessageBoxWarning(tr("Process Bypass"), SettingsApplyErrorText(*error));
+                return;
+            }
+            showTip(alreadyBypassed
+                        ? tr("Removed \"%1\" from process bypass. Reconnect to apply.").arg(procName)
+                        : tr("Bypassed \"%1\" in all modes. Reconnect to apply.").arg(procName));
+        });
+    };
+
     menu.setToolTipsVisible(true);
 
     const QString process = connectionsModel->processNameAt(sourceIndex);
@@ -931,6 +979,7 @@ void MainWindow::onConnectionContextMenu(const QPoint& pos)
         }
         if (!process.isEmpty()) targets << RouteTarget{ tr("Process %1").arg(process), "processName:" + process, true };
         addRouteSection();
+        addGlobalBypassAction(process, meta->processPath);
 
         if (!host.isEmpty()) addCopyAction(tr("Copy destination (%1)").arg(host), host);
         if (!process.isEmpty()) addCopyAction(tr("Copy process name (%1)").arg(EscapeMnemonic(process)), process);
@@ -945,6 +994,8 @@ void MainWindow::onConnectionContextMenu(const QPoint& pos)
         {
             targets << RouteTarget{ tr("Process %1").arg(process), "processName:" + process };
             addRouteSection();
+            const auto *group = connectionsModel->groupAt(sourceIndex.row());
+            addGlobalBypassAction(process, group != nullptr ? group->processPath : QString());
             addCopyAction(tr("Copy process name"), process);
         }
 

@@ -176,6 +176,7 @@ void MainWindow::setActionsData()
     ui->actionGo_to_Group->setData(QString("m67"));
     ui->actionGo_to_Running_Profile->setData(QString("m68"));
     ui->actionInspect_Xray_Config->setData(QString("m69"));
+    ui->menu_process_bypass->setData(QString("m70"));
 }
 
 QList<QAction*> MainWindow::getActionsForShortcut()

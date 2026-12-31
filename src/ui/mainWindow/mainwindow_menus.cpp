@@ -146,17 +146,32 @@ void MainWindow::setupRoutingMenu() {
 
     menu->addAction(ui->menu_routing_settings);
     menu->addAction(ui->menu_edit_route);
+    menu->addAction(ui->menu_process_bypass);
     menu->addSeparator();
     menu->addAction(routesHeading);
     QAction *moreRoutesAction = menu->addMenu(moreRoutesMenu);
+
+    const auto syncProcessBypassLabel = [this] {
+        const auto &settings = *Configs::dataManager->settingsRepo;
+        const int count = static_cast<int>(settings.process_bypass_list.size());
+        if (count == 0) {
+            ui->menu_process_bypass->setText(tr("Process Bypass"));
+        } else if (!settings.process_bypass_enable) {
+            ui->menu_process_bypass->setText(tr("Process Bypass (paused)"));
+        } else {
+            ui->menu_process_bypass->setText(tr("Process Bypass (%1)").arg(count));
+        }
+    };
+    connect(ui->menu_preferences, &QMenu::aboutToShow, this, syncProcessBypassLabel);
 
     auto *routeGroup = new QActionGroup(menu);
     const auto syncRouteChecks = [routeGroup] {
         const int current = Configs::dataManager->settingsRepo->current_route_id;
         for (auto *action : routeGroup->actions()) action->setChecked(action->data().toInt() == current);
     };
-    connect(menu, &QMenu::aboutToShow, this, [this, menu, routesHeading, moreRoutesMenu, moreRoutesAction, routeGroup, syncRouteChecks] {
+    connect(menu, &QMenu::aboutToShow, this, [this, menu, routesHeading, moreRoutesMenu, moreRoutesAction, routeGroup, syncRouteChecks, syncProcessBypassLabel] {
         refresh_action_states();
+        syncProcessBypassLabel();
 
         // Kept across shows unless the profiles' ids or names changed: the command palette holds on to these actions.
         auto routeActions = routeGroup->actions();

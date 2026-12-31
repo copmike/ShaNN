@@ -41,6 +41,7 @@
 #include "include/ui/setting/dialog_integration.h"
 #include "include/ui/setting/dialog_manage_routes.h"
 #include "include/ui/setting/dialog_preset_settings.h"
+#include "include/ui/setting/dialog_process_bypass.h"
 #include "include/ui/setting/dialog_vpn_settings.h"
 #include "include/ui/setting/RouteItem.h"
 #include "include/database/RoutesRepo.h"
@@ -57,6 +58,17 @@ void MainWindow::on_menu_routing_settings_triggered() {
     if (dialog_is_using) return;
     setDialogInUse(true);
     auto dialog = new DialogManageRoutes(this);
+    connect(dialog, &QDialog::finished, this, [=,this] {
+        dialog->deleteLater();
+        setDialogInUse(false);
+    });
+    dialog->show();
+}
+
+void MainWindow::on_menu_process_bypass_triggered() {
+    if (dialog_is_using) return;
+    setDialogInUse(true);
+    auto dialog = new DialogProcessBypass(this);
     connect(dialog, &QDialog::finished, this, [=,this] {
         dialog->deleteLater();
         setDialogInUse(false);

@@ -11,6 +11,7 @@
 #include "include/ui/setting/dialog_integration.h"
 #include "include/ui/setting/dialog_manage_routes.h"
 #include "include/ui/setting/dialog_preset_settings.h"
+#include "include/ui/setting/dialog_process_bypass.h"
 #include "include/ui/setting/dialog_vpn_settings.h"
 #include "include/ui/stats/dialog_traffic_stats.h"
 #include "include/ui/utils/CommandPalette.h"
@@ -31,6 +32,7 @@ void MainWindow::createCommandPalette() {
     settingsDialogOpeners = {
         {DialogBasicSettings::staticMetaObject.className(), ui->menu_basic_settings},
         {DialogManageRoutes::staticMetaObject.className(), ui->menu_routing_settings},
+        {DialogProcessBypass::staticMetaObject.className(), ui->menu_process_bypass},
         {DialogVPNSettings::staticMetaObject.className(), ui->menu_vpn_settings},
         {DialogPresetSettings::staticMetaObject.className(), ui->menu_preset_settings},
         {DialogIntegration::staticMetaObject.className(), ui->menu_integration_settings},
