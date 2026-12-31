@@ -1,7 +1,7 @@
 # Maintainer: ShaNN Maintainers
 
 pkgname=shann
-pkgver=0.1.1
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="ShaNN - Linux Qt 6 GUI proxy client (Throne fork using patterniha/Xray-core)"
 arch=('x86_64' 'aarch64')

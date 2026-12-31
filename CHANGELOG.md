@@ -1,3 +1,12 @@
+#### 0.2.0
+
+* Add global **Process Bypass** routing UI (`DialogProcessBypass`) to exclude running or manually entered processes (by name, exact path, or folder) from ever using the proxy across Tun, System proxy, and Mixed modes, including custom full Xray configs
+* Add Process Bypass entry points in the Routing menu (with live rule count), Settings menu, Command Palette (`Ctrl+K`), bindable shortcut slot, and one-click right-click actions in the Connections tab
+* Fix TUN mode DNS resolution by upgrading/rejecting unsupported `tls://` (DoT) schemes in `patterniha/Xray-core`, switching defaults to encrypted DoH (`https://1.1.1.1/dns-query, https://8.8.8.8/dns-query` remote and `https+local://1.1.1.1/dns-query` direct), and auto-bootstrapping domain-based proxy/DoH server hostnames over `+local` encrypted DoH
+* Fix a DNS leak where `domains`-scoped direct DNS entries without `skipFallback: true` were consulted ahead of remote DNS for unmatched queries, plus fix IPv6/query-string DNS parsing, per-server IPv6 disable flags, and duplicate entries in the DNS server dropdown
+* Add opt-in **Delegate DNS to remote server (FakeDNS)** option under Network Settings → DNS for TUN mode, with safe `sockopt.domainStrategy` wiring so direct, Process Bypass, and domain-addressed proxy outbounds resolve real IPs without looping
+* Add Go core unit tests covering process routing (`Name`/`Path`/`Folder`), `proclist`, scoped direct DNS non-leakage, and TUN FakeDNS delegation
+
 #### 0.1.1
 
 * Add CLI quick-switcher & remote action flags (`--profiles`, `--mode`, `--routing`, `--toggle-system-proxy`, `--toggle-tun`, `--toggle-connection`, `--help`) for Hyprland / Omarchy keybindings without raising the main window
