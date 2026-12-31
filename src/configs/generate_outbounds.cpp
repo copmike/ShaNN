@@ -10,7 +10,7 @@
 
 namespace Configs::gen {
     namespace {
-        QString directOutboundStrategy() {
+        QString directOutboundStrategy(bool forceXrayDns, bool disableV6) {
             const auto &settings = *dataManager->settingsRepo;
             if (!settings.default_domain_strategy.isEmpty()) {
                 const QString s = settings.default_domain_strategy.trimmed().toLower();
@@ -19,7 +19,25 @@ namespace Configs::gen {
                 if (s == "prefer_ipv4") return QStringLiteral("UseIPv4v6");
                 if (s == "prefer_ipv6") return QStringLiteral("UseIPv6v4");
             }
+            if (forceXrayDns) {
+                return disableV6 ? QStringLiteral("UseIPv4") : QStringLiteral("UseIP");
+            }
             return QStringLiteral("AsIs");
+        }
+
+        // Ensures outbounds resolve server/target domains through Xray's app/dns (FakeEnable: false) when TUN FakeDNS
+        // is enabled, instead of falling back to Go's OS resolver which points at TUN's FakeDNS.
+        bool applyFakeDnsOutboundStrategy(QJsonObject &outbound, const QString &strategy) {
+            const QString proto = outbound.value("protocol").toString().toLower();
+            if (proto == QLatin1String("blackhole") || proto == QLatin1String("dns")) return false;
+            auto stream = outbound.value("streamSettings").toObject();
+            auto sockopt = stream.value("sockopt").toObject();
+            const QString cur = sockopt.value("domainStrategy").toString().trimmed();
+            if (!cur.isEmpty() && cur.compare(QLatin1String("AsIs"), Qt::CaseInsensitive) != 0) return false;
+            sockopt["domainStrategy"] = strategy;
+            stream["sockopt"] = sockopt;
+            outbound["streamSettings"] = stream;
+            return true;
         }
 
         bool applyGlobalHappyEyeballs(QJsonObject &outbound) {
@@ -166,10 +184,13 @@ namespace Configs::gen {
         }
 
         // Standard direct and block outbounds.
+        const auto &settings = *dataManager->settingsRepo;
+        const bool fakeDnsActive = ctx.tunEnabled && settings.dns_fake_enable;
+        const QString directStrategy = directOutboundStrategy(fakeDnsActive, ctx.dns.direct_dns_disable_ipv6 || !settings.vpn_ipv6);
         QJsonObject directObj{
             {"tag", tags::direct},
             {"protocol", "freedom"},
-            {"settings", QJsonObject{{"domainStrategy", directOutboundStrategy()}}},
+            {"settings", QJsonObject{{"domainStrategy", directStrategy}}},
         };
         ctx.outbounds.append(directObj);
         ctx.outbounds.append(QJsonObject{
@@ -224,9 +245,16 @@ namespace Configs::gen {
             return true;
         };
 
+        const QString fakeDnsDialStrategy = ctx.dns.direct_dns_disable_ipv6 ? QStringLiteral("UseIPv4") : QStringLiteral("UseIP");
         for (qsizetype i = 0; i < ctx.outbounds.size(); ++i) {
             QJsonObject ob = ctx.outbounds[i].toObject();
             bool modified = applyGlobalHappyEyeballs(ob);
+            if (fakeDnsActive) {
+                const QString strategy = ob.value("tag").toString() == QLatin1String(tags::direct)
+                                             ? directStrategy
+                                             : fakeDnsDialStrategy;
+                if (applyFakeDnsOutboundStrategy(ob, strategy)) modified = true;
+            }
             auto stream = ob.value("streamSettings").toObject();
             auto sockopt = stream.value("sockopt").toObject();
             if (sockopt.value("fallback").isObject()) {

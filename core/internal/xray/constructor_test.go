@@ -878,3 +878,170 @@ func TestTunDnsScopedDirectDoesNotLeakUnmatchedDomains(t *testing.T) {
 	}
 }
 
+func TestTunFakeDnsDelegation(t *testing.T) {
+	var bootstrapHits, directHits, remoteHits atomic.Int32
+	bootstrapAddr := startStubUDPDNSServer(t, [4]byte{203, 0, 113, 10}, &bootstrapHits)
+	directAddr := startStubUDPDNSServer(t, [4]byte{10, 20, 30, 40}, &directHits)
+	remoteAddr := startStubUDPDNSServer(t, [4]byte{93, 184, 216, 34}, &remoteHits)
+
+	cfg := fmt.Sprintf(`{
+		"fakedns": [
+			{"ipPool": "198.18.0.0/15", "poolSize": 65535}
+		],
+		"dns": {
+			"queryStrategy": "UseIPv4",
+			"servers": [
+				{
+					"address": "udp+local://%s",
+					"domains": ["full:proxy-host.example"],
+					"skipFallback": true,
+					"finalQuery": true
+				},
+				{
+					"address": "udp+local://%s",
+					"domains": ["domain:direct.test"],
+					"skipFallback": true
+				},
+				"fakedns",
+				"udp+local://%s"
+			]
+		},
+		"inbounds": [
+			{
+				"tag": "tun-in",
+				"protocol": "tun",
+				"settings": {
+					"name": "throne-tun",
+					"mtu": 1500,
+					"gateway": ["172.19.0.1/30"],
+					"dns": ["172.19.0.2"],
+					"autoSystemRoutingTable": ["0.0.0.0/0"],
+					"autoSystemDnsToGateway": true
+				},
+				"sniffing": {
+					"enabled": true,
+					"destOverride": ["fakedns", "http", "tls", "quic"],
+					"routeOnly": false
+				}
+			}
+		],
+		"outbounds": [
+			{
+				"tag": "proxy",
+				"protocol": "vless",
+				"settings": {
+					"address": "proxy-host.example",
+					"port": 443,
+					"id": "11111111-1111-1111-1111-111111111111",
+					"encryption": "none"
+				},
+				"streamSettings": {
+					"sockopt": {
+						"domainStrategy": "UseIP"
+					}
+				}
+			},
+			{
+				"tag": "direct",
+				"protocol": "freedom",
+				"settings": {
+					"domainStrategy": "UseIPv4"
+				},
+				"streamSettings": {
+					"sockopt": {
+						"domainStrategy": "UseIPv4"
+					}
+				}
+			},
+			{
+				"tag": "dns-out",
+				"protocol": "dns"
+			}
+		],
+		"routing": {
+			"domainStrategy": "IPIfNonMatch",
+			"rules": [
+				{
+					"type": "field",
+					"inboundTag": ["tun-in"],
+					"port": "53",
+					"outboundTag": "dns-out"
+				},
+				{
+					"type": "field",
+					"network": "tcp,udp",
+					"outboundTag": "proxy"
+				}
+			]
+		}
+	}`, bootstrapAddr, directAddr, remoteAddr)
+
+	if err := CheckXrayConfig(cfg); err != nil {
+		t.Fatalf("CheckXrayConfig failed: %v", err)
+	}
+	inst, err := CreateXrayInstance(cfg)
+	if err != nil {
+		t.Fatalf("CreateXrayInstance failed: %v", err)
+	}
+	defer func() { _ = inst.Close() }()
+	if starter, ok := inst.FakeDNS.(interface{ Start() error }); ok {
+		if err := starter.Start(); err != nil {
+			t.Fatalf("FakeDNS.Start failed: %v", err)
+		}
+	}
+
+	dnsFeature, ok := inst.DNS.(*appdns.DNS)
+	if !ok {
+		t.Fatalf("expected *appdns.DNS, got %T", inst.DNS)
+	}
+	if dnsFeature.MayUseSystemResolver() {
+		t.Fatal("expected MayUseSystemResolver() to be false with FakeDNS")
+	}
+
+	// 1. Proxied domain queried via dns-out (FakeEnable: true) gets a FakeIP in 198.18.0.0/15 with 0 upstream queries.
+	fakeIPs, _, err := inst.DNS.LookupIP(inst.Ctx, "remote.example", dnstypes.IPOption{IPv4Enable: true, FakeEnable: true})
+	if err != nil {
+		t.Fatalf("LookupIP(remote.example, FakeEnable=true): %v", err)
+	}
+	if len(fakeIPs) == 0 || !strings.HasPrefix(fakeIPs[0].String(), "198.18.") && !strings.HasPrefix(fakeIPs[0].String(), "198.19.") {
+		t.Fatalf("expected FakeIP in 198.18.0.0/15, got %v", fakeIPs)
+	}
+	if bootstrapHits.Load() != 0 || directHits.Load() != 0 || remoteHits.Load() != 0 {
+		t.Fatalf("FakeDNS should not query upstream DNS (bootstrap=%d, direct=%d, remote=%d)",
+			bootstrapHits.Load(), directHits.Load(), remoteHits.Load())
+	}
+	if got := inst.FakeDNS.GetDomainFromFakeDNS(xnet.IPAddress(fakeIPs[0])); got != "remote.example" {
+		t.Fatalf("FakeDNS reverse lookup = %q, want %q", got, "remote.example")
+	}
+
+	// 2. Real-IP lookup (FakeEnable: false, used by freedom / Process Bypass) skips FakeDNS and uses remoteDNS (no direct leak).
+	realIPs, _, err := inst.DNS.LookupIP(inst.Ctx, "remote.example", dnstypes.IPOption{IPv4Enable: true, FakeEnable: false})
+	if err != nil {
+		t.Fatalf("LookupIP(remote.example, FakeEnable=false): %v", err)
+	}
+	if len(realIPs) == 0 || realIPs[0].String() != "93.184.216.34" {
+		t.Fatalf("expected real IP 93.184.216.34 for FakeEnable=false, got %v", realIPs)
+	}
+	if directHits.Load() != 0 {
+		t.Fatalf("DNS leak: direct DNS received %d queries for remote.example", directHits.Load())
+	}
+
+	// 3. Proxy outbound server domain resolves via bootstrap server even with FakeEnable: false.
+	bootIPs, _, err := inst.DNS.LookupIP(inst.Ctx, "proxy-host.example", dnstypes.IPOption{IPv4Enable: true, FakeEnable: false})
+	if err != nil {
+		t.Fatalf("LookupIP(proxy-host.example): %v", err)
+	}
+	if len(bootIPs) == 0 || bootIPs[0].String() != "203.0.113.10" {
+		t.Fatalf("expected bootstrap IP 203.0.113.10, got %v", bootIPs)
+	}
+
+	// 4. Direct-routed domain gets a real IP directly from directDNS (even with FakeEnable: true).
+	dirIPs, _, err := inst.DNS.LookupIP(inst.Ctx, "app.direct.test", dnstypes.IPOption{IPv4Enable: true, FakeEnable: true})
+	if err != nil {
+		t.Fatalf("LookupIP(app.direct.test, FakeEnable=true): %v", err)
+	}
+	if len(dirIPs) == 0 || dirIPs[0].String() != "10.20.30.40" {
+		t.Fatalf("expected direct IP 10.20.30.40, got %v", dirIPs)
+	}
+}
+

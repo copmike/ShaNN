@@ -248,15 +248,35 @@ namespace Configs::gen {
             servers.append(xrayDnsServerObject(bootstrapAddress, domainRules, true, true, directStrategy));
         }
 
+        const bool fakeDns = ctx.tunEnabled && dataManager->settingsRepo->dns_fake_enable;
+        if (fakeDns) {
+            const bool fakeV6 = dataManager->settingsRepo->vpn_ipv6 && !ctx.dns.remote_dns_disable_ipv6 &&
+                                effectiveGlobalStrategy != QLatin1String("UseIPv4");
+            if (fakeV6) {
+                ctx.result->coreConfig["fakedns"] = QJsonArray{
+                    QJsonObject{{"ipPool", QStringLiteral("198.18.0.0/15")}, {"poolSize", 32768}},
+                    QJsonObject{{"ipPool", QStringLiteral("fc00::/18")}, {"poolSize", 32768}},
+                };
+            } else {
+                ctx.result->coreConfig["fakedns"] = QJsonArray{
+                    QJsonObject{{"ipPool", QStringLiteral("198.18.0.0/15")}, {"poolSize", 65535}},
+                };
+            }
+        }
+
         // Routed domain groups must set skipFallback: true so Xray never treats a direct-domain server as a default fallback ahead of remoteServers.
         if (ctx.dns.enable_dns_routing && ctx.routeProfile != nullptr) {
             for (const auto &group : ctx.routeProfile->get_routed_sites()) {
                 QJsonArray domains;
                 for (const auto &site : group.sites) domains.append(site);
                 if (domains.isEmpty()) continue;
-                const QString targetAddr = group.direct ? directPrimary.address : remoteServers.first().address;
-                const QString targetStrategy = group.direct ? directStrategy : remoteStrategy;
-                servers.append(xrayDnsServerObject(targetAddr, domains, true, false, targetStrategy));
+                if (group.direct) {
+                    servers.append(xrayDnsServerObject(directPrimary.address, domains, true, false, directStrategy));
+                } else if (fakeDns) {
+                    servers.append(xrayDnsServerObject(QStringLiteral("fakedns"), domains, true));
+                } else {
+                    servers.append(xrayDnsServerObject(remoteServers.first().address, domains, true, false, remoteStrategy));
+                }
             }
         }
 
@@ -266,6 +286,12 @@ namespace Configs::gen {
             appendedUnscoped.insert(directPrimary.address);
             servers.append(xrayDnsServerObject(directPrimary.address, {}, false, false, directStrategy));
         } else {
+            // In FakeDNS mode, "fakedns" handles FakeEnable:true queries from dns-out immediately (0 ms) so the
+            // remote proxy resolves every domain, while remoteServers remain as the real-IP resolver for FakeEnable:false
+            // lookups (direct/Process Bypass outbounds, routing IP checks) without leaking outside the proxy.
+            if (fakeDns) {
+                servers.append(QStringLiteral("fakedns"));
+            }
             for (const auto &s : remoteServers) {
                 if (appendedUnscoped.contains(s.address)) continue;
                 appendedUnscoped.insert(s.address);

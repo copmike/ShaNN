@@ -156,6 +156,7 @@ namespace Configs::SettingsSchema {
                 {"remote_dns_history", &SettingsValues::remote_dns_history},
                 {"direct_dns_history", &SettingsValues::direct_dns_history},
                 {"enable_dns_routing", &SettingsValues::enable_dns_routing, Portable, RestartRouting},
+                {"dns_fake_enable", &SettingsValues::dns_fake_enable, Portable, RestartRouting},
                 {"dns_use_system_hosts", &SettingsValues::dns_use_system_hosts, Portable, RestartRouting},
                 {"dns_skip_hosts_when_fake_enable", &SettingsValues::dns_skip_hosts_when_fake_enable, Portable, RestartRouting},
                 {"domain_strategy", &SettingsValues::resolve_domain_strategy, Portable, RestartRouting},

@@ -130,6 +130,9 @@ namespace Configs {
                 takeKeysCI(conf, QStringLiteral("dns"));
                 buildDNSSection(ctx);
                 conf["dns"] = ctx.result->coreConfig["dns"];
+                if (ctx.result->coreConfig.contains("fakedns") && findKeyCI(conf, QStringLiteral("fakedns")).isEmpty()) {
+                    conf["fakedns"] = ctx.result->coreConfig["fakedns"];
+                }
             } else {
                 QJsonObject dnsObj = conf.value(dnsKey).toObject();
                 const QString serversKey = findKeyCI(dnsObj, QStringLiteral("servers"));
@@ -144,6 +147,9 @@ namespace Configs {
                     const auto fallbackServers = ctx.result->coreConfig["dns"].toObject().value("servers").toArray();
                     if (!serversKey.isEmpty()) dnsObj.remove(serversKey);
                     dnsObj["servers"] = fallbackServers;
+                    if (ctx.result->coreConfig.contains("fakedns") && findKeyCI(conf, QStringLiteral("fakedns")).isEmpty()) {
+                        conf["fakedns"] = ctx.result->coreConfig["fakedns"];
+                    }
                 } else {
                     dnsObj[serversKey] = filtered;
                 }

@@ -153,6 +153,7 @@ namespace Configs {
         QStringList remote_dns_history = {};
         QStringList direct_dns_history = {};
         bool enable_dns_routing = true;
+        bool dns_fake_enable = false;
         bool dns_use_system_hosts = false;
         bool dns_skip_hosts_when_fake_enable = false;
         QString active_routing = "Default";

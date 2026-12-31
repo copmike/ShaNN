@@ -348,16 +348,6 @@
              </widget>
             </item>
             <item>
-             <widget class="QCheckBox" name="dns_skip_hosts_when_fake_enable">
-              <property name="toolTip">
-               <string>Skip static hosts lookup for FakeDNS queries (dns.skipHostsWhenFakeEnable).</string>
-              </property>
-              <property name="text">
-               <string>Skip static hosts for FakeDNS</string>
-              </property>
-             </widget>
-            </item>
-            <item>
              <spacer name="dns_routing_spacer">
               <property name="orientation">
                <enum>Qt::Orientation::Horizontal</enum>
@@ -371,6 +361,56 @@
              </spacer>
             </item>
            </layout>
+          </item>
+          <item>
+           <layout class="QHBoxLayout" name="horizontalLayout_fakedns">
+            <item>
+             <widget class="QCheckBox" name="dns_fake_enable">
+              <property name="toolTip">
+               <string>In Tun mode, answer DNS with synthetic FakeDNS IPs (198.18.0.0/15) so the remote proxy server resolves domains for every protocol.</string>
+              </property>
+              <property name="text">
+               <string>Delegate DNS to remote server (FakeDNS)</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <widget class="QCheckBox" name="dns_skip_hosts_when_fake_enable">
+              <property name="toolTip">
+               <string>Skip static hosts lookup for FakeDNS queries (dns.skipHostsWhenFakeEnable).</string>
+              </property>
+              <property name="text">
+               <string>Skip static hosts for FakeDNS</string>
+              </property>
+             </widget>
+            </item>
+            <item>
+             <spacer name="dns_fakedns_spacer">
+              <property name="orientation">
+               <enum>Qt::Orientation::Horizontal</enum>
+              </property>
+              <property name="sizeHint" stdset="0">
+               <size>
+                <width>40</width>
+                <height>20</height>
+               </size>
+              </property>
+             </spacer>
+            </item>
+           </layout>
+          </item>
+          <item>
+           <widget class="QLabel" name="dns_fake_hint">
+            <property name="text">
+             <string>Applies in Tun mode. Proxied domains resolve on the remote server without a local DNS round-trip; diagnostic tools such as dig or ping will see 198.18.x.x addresses.</string>
+            </property>
+            <property name="wordWrap">
+             <bool>true</bool>
+            </property>
+            <property name="colorRole" stdset="0">
+             <string notr="true">muted</string>
+            </property>
+           </widget>
           </item>
          </layout>
         </widget>

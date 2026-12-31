@@ -73,13 +73,20 @@ namespace Configs::gen {
                 {"autoSystemDnsToGateway", true},
             };
 
+            const bool fakeDns = settings.dns_fake_enable;
+            QJsonArray tunSniffOverride;
+            if (fakeDns) tunSniffOverride.append(QStringLiteral("fakedns"));
+            tunSniffOverride.append(QStringLiteral("http"));
+            tunSniffOverride.append(QStringLiteral("tls"));
+            tunSniffOverride.append(QStringLiteral("quic"));
+
             ctx.inbounds.append(QJsonObject{
                 {"tag", tags::tunIn},
                 {"protocol", "tun"},
                 {"settings", tunSettings},
                 {"sniffing", QJsonObject{
                     {"enabled", true},
-                    {"destOverride", QJsonArray{"http", "tls", "quic"}},
+                    {"destOverride", tunSniffOverride},
                     {"routeOnly", false},
                 }},
             });

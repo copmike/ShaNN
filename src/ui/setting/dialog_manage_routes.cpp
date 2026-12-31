@@ -174,8 +174,14 @@ DialogManageRoutes::DialogManageRoutes(QWidget *parent) : QDialog(parent), ui(ne
         label->setMinimumHeight(label->sizeHint().height() * 7 / 4);
     }
     S_LOAD_BOOL(enable_dns_routing)
+    S_LOAD_BOOL(dns_fake_enable)
     S_LOAD_BOOL(dns_use_system_hosts)
     S_LOAD_BOOL(dns_skip_hosts_when_fake_enable)
+    const auto syncFakeDns = [this](bool enabled) {
+        ui->dns_skip_hosts_when_fake_enable->setEnabled(enabled);
+    };
+    syncFakeDns(ui->dns_fake_enable->isChecked());
+    connect(ui->dns_fake_enable, &QCheckBox::toggled, this, syncFakeDns);
     ui->xray_happy_eyeballs_success_definition->addItems(Configs::XrayHappyEyeballsSuccessDefinitions);
     S_LOAD_BOOL(xray_happy_eyeballs_enable)
     S_LOAD_BOOL(xray_happy_eyeballs_prioritize_ipv6)
@@ -286,6 +292,7 @@ void DialogManageRoutes::accept() {
     proposed.direct_dns = directDns;
     S_SAVE_BOOL(direct_dns_disable_ipv6)
     S_SAVE_BOOL(enable_dns_routing)
+    S_SAVE_BOOL(dns_fake_enable)
     S_SAVE_BOOL(dns_use_system_hosts)
     S_SAVE_BOOL(dns_skip_hosts_when_fake_enable)
     S_SAVE_BOOL(xray_happy_eyeballs_enable)
