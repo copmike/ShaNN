@@ -118,5 +118,6 @@ namespace Configs::gen {
     void buildOutboundsSection(BuildContext &ctx);
     void buildDNSSection(BuildContext &ctx);
     void buildInboundSection(BuildContext &ctx);
+    QJsonArray activeProcessBypassEntries();
     void buildRouteSection(BuildContext &ctx);
 }

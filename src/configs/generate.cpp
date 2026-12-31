@@ -189,6 +189,58 @@ namespace Configs {
             if (routingKey.isEmpty()) routingKey = QStringLiteral("routing");
             conf[routingKey] = routing;
         }
+
+        void ensureCustomFullConfigProcessBypass(QJsonObject &conf, bool hasTunDnsRule) {
+            const QJsonArray bypassed = activeProcessBypassEntries();
+            if (bypassed.isEmpty()) return;
+
+            QString outboundsKey = findKeyCI(conf, QStringLiteral("outbounds"));
+            QJsonArray outbounds = (!outboundsKey.isEmpty() && conf.value(outboundsKey).isArray())
+                                       ? conf.value(outboundsKey).toArray()
+                                       : QJsonArray{};
+            QString directTag;
+            QSet<QString> usedTags;
+            for (const auto &v : outbounds) {
+                if (!v.isObject()) continue;
+                const QJsonObject ob = v.toObject();
+                const QString tag = ob.value("tag").toString();
+                if (!tag.isEmpty()) usedTags.insert(tag);
+                if (!tag.isEmpty() && ob.value("protocol").toString().compare("freedom", Qt::CaseInsensitive) == 0) {
+                    if (directTag.isEmpty() || tag == QLatin1String(tags::direct)) directTag = tag;
+                }
+            }
+            if (directTag.isEmpty()) {
+                directTag = usedTags.contains(QLatin1String(tags::direct)) ? QStringLiteral("shann-direct")
+                                                                           : QString::fromLatin1(tags::direct);
+                outbounds.append(QJsonObject{
+                    {"tag", directTag},
+                    {"protocol", QStringLiteral("freedom")},
+                });
+                if (outboundsKey.isEmpty()) outboundsKey = QStringLiteral("outbounds");
+                conf[outboundsKey] = outbounds;
+            }
+
+            QString routingKey = findKeyCI(conf, QStringLiteral("routing"));
+            QJsonObject routing = (!routingKey.isEmpty() && conf.value(routingKey).isObject())
+                                      ? conf.value(routingKey).toObject()
+                                      : QJsonObject{};
+            QString rulesKey = findKeyCI(routing, QStringLiteral("rules"));
+            QJsonArray rules = (!rulesKey.isEmpty() && routing.value(rulesKey).isArray())
+                                   ? routing.value(rulesKey).toArray()
+                                   : QJsonArray{};
+            const QJsonObject rule{
+                {"type", QStringLiteral("field")},
+                {"ruleTag", QStringLiteral("process-bypass")},
+                {"process", bypassed},
+                {"outboundTag", directTag},
+            };
+            const qsizetype insertAt = (hasTunDnsRule && !rules.isEmpty()) ? 1 : 0;
+            rules.insert(insertAt, rule);
+            if (rulesKey.isEmpty()) rulesKey = QStringLiteral("rules");
+            routing[rulesKey] = rules;
+            if (routingKey.isEmpty()) routingKey = QStringLiteral("routing");
+            conf[routingKey] = routing;
+        }
     }
 
     namespace gen {
@@ -355,9 +407,11 @@ namespace Configs {
                 conf["inbounds"] = mergedInbounds;
             }
 
-            if (ctx.tunEnabled && !tunTag.isEmpty()) {
+            const bool hasTunDns = ctx.tunEnabled && !tunTag.isEmpty();
+            if (hasTunDns) {
                 ensureCustomFullConfigTunDns(conf, ctx, tunTag);
             }
+            ensureCustomFullConfigProcessBypass(conf, hasTunDns);
 
             ensureStatsAndPolicy(conf);
             if (findKeyCI(conf, QStringLiteral("log")).isEmpty()) {

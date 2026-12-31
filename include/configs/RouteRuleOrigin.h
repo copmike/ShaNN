@@ -7,6 +7,7 @@ namespace Configs
 {
     enum class RouteRuleOriginKind {
         ProfileRule,
+        ProcessBypass,
         PrivateBypass,
         DnsInbound,
         DefaultRule,

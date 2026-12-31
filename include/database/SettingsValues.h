@@ -39,6 +39,7 @@ namespace Configs {
         int font_size = 0;
         QString mw_size = "";
         QString routing_settings_size = "";
+        QString process_bypass_size = "";
         QStringList log_exclude_regex = {};
         bool start_minimal = false;
         int max_log_line = 500;
@@ -141,6 +142,8 @@ namespace Configs {
 
         // Routing & DNS
         int current_route_id = 1;
+        bool process_bypass_enable = true;
+        QStringList process_bypass_list = {};
         int route_auto_update = -1440;
         qint64 route_auto_update_last = 0;
         QString remote_dns = "https://8.8.8.8/dns-query";

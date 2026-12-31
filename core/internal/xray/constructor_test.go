@@ -1,8 +1,11 @@
 package xray
 
 import (
+	"encoding/json"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -508,5 +511,151 @@ func TestCheckXrayConfigHysteria2UdpHopAndQuicParams(t *testing.T) {
 		t.Fatalf("CreateXrayInstance failed for Hysteria 2 + udphop + quicParams: %v", err)
 	}
 	defer func() { _ = inst.Close() }()
+}
+
+func TestProcessBypassRoutingRule(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	procName := filepath.Base(exe)
+	procDir := filepath.Dir(exe) + "/"
+
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen: %v", err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	doneAccept := make(chan net.Conn, 1)
+	go func() {
+		conn, _ := ln.Accept()
+		doneAccept <- conn
+	}()
+
+	client, err := net.Dial("tcp4", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("net.Dial: %v", err)
+	}
+	defer func() { _ = client.Close() }()
+	if server := <-doneAccept; server != nil {
+		defer func() { _ = server.Close() }()
+	}
+
+	clientAddr := client.LocalAddr().(*net.TCPAddr)
+	serverAddr := ln.Addr().(*net.TCPAddr)
+
+	cases := []struct {
+		name        string
+		processList []string
+		wantTag     string
+		wantRuleTag string
+	}{
+		{
+			name:        "matches executable basename",
+			processList: []string{procName},
+			wantTag:     "direct",
+			wantRuleTag: "process-bypass",
+		},
+		{
+			name:        "matches exact executable path",
+			processList: []string{exe},
+			wantTag:     "direct",
+			wantRuleTag: "process-bypass",
+		},
+		{
+			name:        "matches parent folder prefix",
+			processList: []string{procDir},
+			wantTag:     "direct",
+			wantRuleTag: "process-bypass",
+		},
+		{
+			name:        "unmatched process falls through to proxy",
+			processList: []string{"definitely-not-this-process-name"},
+			wantTag:     "proxy",
+			wantRuleTag: "",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			procJSON, err := json.Marshal(tc.processList)
+			if err != nil {
+				t.Fatalf("json.Marshal: %v", err)
+			}
+			cfg := fmt.Sprintf(`{
+				"outbounds": [
+					{
+						"tag": "proxy",
+						"protocol": "vless",
+						"settings": {
+							"address": "example.com",
+							"port": 443,
+							"id": "11111111-1111-1111-1111-111111111111",
+							"encryption": "none"
+						}
+					},
+					{
+						"tag": "direct",
+						"protocol": "freedom"
+					}
+				],
+				"routing": {
+					"domainStrategy": "IPIfNonMatch",
+					"rules": [
+						{
+							"type": "field",
+							"ruleTag": "process-bypass",
+							"process": %s,
+							"outboundTag": "direct"
+						},
+						{
+							"type": "field",
+							"network": "tcp,udp",
+							"outboundTag": "proxy"
+						}
+					]
+				}
+			}`, string(procJSON))
+
+			inst, err := CreateXrayInstance(cfg)
+			if err != nil {
+				t.Fatalf("CreateXrayInstance: %v", err)
+			}
+			defer func() { _ = inst.Close() }()
+
+			ctx := session.ContextWithInbound(inst.Ctx, &session.Inbound{
+				Tag: "mixed-in",
+				Source: xnet.Destination{
+					Network: xnet.Network_TCP,
+					Address: xnet.IPAddress(clientAddr.IP),
+					Port:    xnet.Port(clientAddr.Port),
+				},
+				Local: xnet.Destination{
+					Network: xnet.Network_TCP,
+					Address: xnet.IPAddress(serverAddr.IP),
+					Port:    xnet.Port(serverAddr.Port),
+				},
+			})
+			ctx = session.ContextWithOutbounds(ctx, []*session.Outbound{{
+				Target:         xnet.TCPDestination(xnet.DomainAddress("example.com"), 443),
+				OriginalTarget: xnet.TCPDestination(xnet.DomainAddress("example.com"), 443),
+			}})
+
+			route, err := inst.Router.PickRoute(routingsession.AsRoutingContext(ctx))
+			if err != nil {
+				t.Fatalf("PickRoute: %v", err)
+			}
+			if got := route.GetOutboundTag(); got != tc.wantTag {
+				t.Fatalf("PickRoute outboundTag = %q, want %q", got, tc.wantTag)
+			}
+			if got := route.GetRuleTag(); got != tc.wantRuleTag {
+				t.Fatalf("PickRoute ruleTag = %q, want %q", got, tc.wantRuleTag)
+			}
+		})
+	}
 }
 

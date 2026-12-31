@@ -86,12 +86,26 @@ namespace Configs::gen {
         }
     }
 
+    QJsonArray activeProcessBypassEntries() {
+        const auto &settings = *dataManager->settingsRepo;
+        QJsonArray out;
+        if (!settings.process_bypass_enable) return out;
+        QSet<QString> seen;
+        for (const auto &raw : settings.process_bypass_list) {
+            const QString entry = raw.trimmed();
+            if (entry.isEmpty() || seen.contains(entry)) continue;
+            seen.insert(entry);
+            out.append(entry);
+        }
+        return out;
+    }
+
     void buildRouteSection(BuildContext &ctx) {
         const auto &settings = *dataManager->settingsRepo;
         QJsonArray rules;
         QList<RouteRuleOrigin> origins;
 
-        // Route TUN DNS queries to the dns outbound before any private-range bypass.
+        // Route TUN DNS queries to the dns outbound before any bypass rules.
         if (ctx.tunEnabled) {
             rules.append(QJsonObject{
                 {"type", "field"},
@@ -100,6 +114,17 @@ namespace Configs::gen {
                 {"outboundTag", tags::dnsOut},
             });
             origins.append({RouteRuleOriginKind::DnsInbound, -1, QStringLiteral("TUN DNS")});
+        }
+
+        // Global process bypass: always route excluded processes directly in every mode.
+        if (const QJsonArray bypassed = activeProcessBypassEntries(); !bypassed.isEmpty()) {
+            rules.append(QJsonObject{
+                {"type", "field"},
+                {"ruleTag", QStringLiteral("process-bypass")},
+                {"process", bypassed},
+                {"outboundTag", tags::direct},
+            });
+            origins.append({RouteRuleOriginKind::ProcessBypass, -1, QStringLiteral("Process bypass")});
         }
 
         // Bypass configured private ranges when enabled.
