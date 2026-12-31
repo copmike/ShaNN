@@ -27,32 +27,56 @@ namespace Engine {
         return m_server.errorString();
     }
 
-    void InstanceServer::setHandlers(LineHandler onLine, ConnectHandler onConnected) {
+    void InstanceServer::setHandlers(LineHandler onLine, CompleteHandler onComplete) {
         QObject::connect(&m_server, &QLocalServer::newConnection, QCoreApplication::instance(),
-                         [this, onLine = std::move(onLine), onConnected = std::move(onConnected)] {
+                         [this, onLine = std::move(onLine), onComplete = std::move(onComplete)] {
             auto s = m_server.nextPendingConnection();
             qDebug() << "Another instance tried to wake us up on " << m_name << s;
-            // One url per line; the tail carries no trailing newline, so it is only flushed on disconnect.
+            // One url or action per line; guard against QLocalSocket emitting disconnected() synchronously inside readAll().
             auto pending = std::make_shared<QByteArray>();
-            auto handleLine = [s, onLine](const QString &line) { onLine(s, line); };
-            auto readPayload = [s, pending, handleLine](bool last) {
-                pending->append(s->readAll());
+            auto lines = std::make_shared<QStringList>();
+            auto peerClosed = std::make_shared<bool>(false);
+            auto completed = std::make_shared<bool>(false);
+            auto reading = std::make_shared<bool>(false);
+            auto emitLine = [s, lines, onLine](const QString &line) {
+                if (line.isEmpty()) return;
+                lines->append(line);
+                if (onLine) onLine(s, line);
+            };
+            auto drain = [s, pending, lines, peerClosed, completed, reading, emitLine, onComplete]() {
+                if (*reading) return;
+                *reading = true;
                 while (true) {
-                    const auto at = pending->indexOf('\n');
-                    if (at < 0) break;
-                    handleLine(QString::fromUtf8(pending->first(at)).trimmed());
-                    pending->remove(0, at + 1);
+                    const QByteArray chunk = s->readAll();
+                    if (!chunk.isEmpty()) pending->append(chunk);
+                    while (true) {
+                        const auto at = pending->indexOf('\n');
+                        if (at < 0) break;
+                        emitLine(QString::fromUtf8(pending->first(at)).trimmed());
+                        pending->remove(0, at + 1);
+                    }
+                    if (s->bytesAvailable() == 0) break;
                 }
-                if (last) {
-                    handleLine(QString::fromUtf8(*pending).trimmed());
+                *reading = false;
+                if ((*peerClosed || s->state() == QLocalSocket::UnconnectedState) && !*completed) {
+                    *completed = true;
+                    emitLine(QString::fromUtf8(*pending).trimmed());
                     pending->clear();
+                    if (onComplete) onComplete(s, *lines);
                 }
             };
-            QObject::connect(s, &QLocalSocket::readyRead, s, [readPayload] { readPayload(false); });
-            QObject::connect(s, &QLocalSocket::disconnected, s, [readPayload] { readPayload(true); });
+            QObject::connect(s, &QLocalSocket::readyRead, s, [drain] { drain(); });
+            QObject::connect(s, &QLocalSocket::disconnected, s, [peerClosed, drain] {
+                *peerClosed = true;
+                drain();
+            });
             QObject::connect(s, &QLocalSocket::disconnected, s, &QLocalSocket::deleteLater);
-            readPayload(false); // in case the payload already arrived
-            onConnected(s);
+            drain();
+            if (s->state() == QLocalSocket::UnconnectedState) {
+                *peerClosed = true;
+                drain();
+                s->deleteLater();
+            }
         });
     }
 
@@ -73,7 +97,7 @@ namespace Engine {
         if (!socket.waitForConnected(250)) return false;
         qDebug() << "Another instance answered on" << serverName;
         if (!payload.isEmpty()) {
-            socket.write(payload.join('\n').toUtf8());
+            socket.write((payload.join('\n') + '\n').toUtf8());
             socket.flush();
             socket.waitForBytesWritten(250);
         }

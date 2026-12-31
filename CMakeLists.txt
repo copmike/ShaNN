@@ -17,7 +17,7 @@ if (SHANN_AUTO_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER AND NOT CMAKE_C_COMPIL
     endif ()
 endif ()
 
-project(ShaNN VERSION 0.1.0)
+project(ShaNN VERSION 0.1.1)
 
 set(CMAKE_OPTIMIZE_DEPENDENCIES ON)
 set(CMAKE_AUTOGEN_ORIGIN_DEPENDS OFF)
@@ -227,6 +227,8 @@ set(PROJECT_SOURCES
         src/ui/widget/TrayIcon.cpp
         include/ui/widget/TrayPopupFrame.hpp
         src/ui/widget/TrayPopupFrame.cpp
+        include/ui/widget/TrayModeSelector.hpp
+        src/ui/widget/TrayModeSelector.cpp
         include/ui/widget/TrayProfileSelector.hpp
         src/ui/widget/TrayProfileSelector.cpp
         include/ui/widget/SubscriptionInfoCard.hpp

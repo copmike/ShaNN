@@ -32,10 +32,8 @@ public:
     TrayProfileSelector(Mode mode, Callbacks cb, QWidget *parent = nullptr);
 
 protected:
-    bool event(QEvent *e) override;                     // close when the panel loses activation
     bool eventFilter(QObject *obj, QEvent *e) override; // list/search key handling
     void preparePopup() override;
-    void afterShow() override;
 
 private:
     void rebuild();
@@ -49,7 +47,6 @@ private:
     Callbacks m_cb;
     int m_groupId = -1;   // Server mode: -1 = group list; else the drilled-in group id
     int m_page = 0;
-    bool m_armed = false;
     QString m_query;
 
     bool m_serverCacheBuilt = false;

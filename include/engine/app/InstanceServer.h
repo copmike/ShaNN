@@ -13,7 +13,7 @@ namespace Engine {
     class InstanceServer {
     public:
         using LineHandler = std::function<void(QLocalSocket *socket, const QString &line)>;
-        using ConnectHandler = std::function<void(QLocalSocket *socket)>;
+        using CompleteHandler = std::function<void(QLocalSocket *socket, const QStringList &lines)>;
 
         // Declare it after the app object: the server's parent is the app.
         InstanceServer(const QString &name, QLocalServer::SocketOptions options);
@@ -29,8 +29,8 @@ namespace Engine {
 
         [[nodiscard]] const QString &name() const { return m_name; }
 
-        // onConnected runs after the bytes that already arrived were handed to onLine.
-        void setHandlers(LineHandler onLine, ConnectHandler onConnected);
+        // onComplete runs once the peer disconnects and every non-empty payload line has been delivered to onLine.
+        void setHandlers(LineHandler onLine, CompleteHandler onComplete);
 
         // aboutToQuit: stop listening, remove the socket, Logging::Shutdown. Connect it before anything else hooks aboutToQuit.
         void installQuitCleanup();

@@ -55,8 +55,29 @@ void signal_handler(int signum) {
 
 int main(int argc, char* argv[]) {
     for (int i = 1; i < argc; ++i) {
-        if (argv[i] != nullptr && (std::strcmp(argv[i], "--version") == 0 || std::strcmp(argv[i], "-version") == 0)) {
+        if (argv[i] == nullptr) continue;
+        if (std::strcmp(argv[i], "--version") == 0 || std::strcmp(argv[i], "-version") == 0) {
             std::printf("ShaNN %s\n", NKR_VERSION);
+            return 0;
+        }
+        if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0 || std::strcmp(argv[i], "-help") == 0) {
+            std::printf(
+                "ShaNN %s\n"
+                "Usage: shann [options] [throne://... | file]\n\n"
+                "Quick switcher & remote actions (sent to running instance without raising main window):\n"
+                "  --profiles              Toggle profile selection popup\n"
+                "  --routing               Toggle routing profile popup\n"
+                "  --mode                  Toggle connection mode popup (System proxy / Tun / Proxy only)\n"
+                "  --toggle-system-proxy   Toggle System proxy\n"
+                "  --toggle-tun            Toggle Tun mode\n"
+                "  --toggle-connection     Start or stop the active profile\n\n"
+                "Startup options:\n"
+                "  -tray                   Start minimized to tray\n"
+                "  -appdata [dir]          Use application config directory (or custom dir)\n"
+                "  -debug                  Enable debug logging\n"
+                "  --version               Print version and exit\n"
+                "  -h, --help              Print this help and exit\n",
+                NKR_VERSION);
             return 0;
         }
     }
@@ -85,6 +106,7 @@ int main(int argc, char* argv[]) {
     // Must run before the working directory moves below: argument paths may be relative to it.
     const QString launchDeeplink = Deeplink_ExtractFromArgs(arguments);
     const QStringList launchFiles = LaunchFiles_ExtractFromArgs(arguments, QDir::current());
+    const QStringList launchActions = LaunchActions_ExtractFromArgs(arguments);
 
     QDir::setCurrent(QApplication::applicationDirPath());
 
@@ -97,6 +119,7 @@ int main(int argc, char* argv[]) {
     QStringList launchPayload;
     if (!launchDeeplink.isEmpty()) launchPayload << launchDeeplink;
     for (const auto &file : launchFiles) launchPayload << QUrl::fromLocalFile(file).toString();
+    launchPayload << launchActions;
 
     // Before the temp wipe and initDB: the owner of the lock owns the data dir.
     Engine::DataDirLock dataDirLock;
@@ -126,7 +149,11 @@ int main(int argc, char* argv[]) {
 #ifdef Q_OS_UNIX
     Engine::Bootstrap::InstallTerminationHandlers(signal_handler);
 #endif
-    server.setHandlers(GuiStartup::HandleLaunchLine, [](QLocalSocket *) { MW_dialog_message(MwMessage::Raise, {}); });
+    server.setHandlers(GuiStartup::HandleLaunchLine, [](QLocalSocket *, const QStringList &lines) {
+        if (GuiStartup::ShouldRaiseOnLaunch(lines)) {
+            MW_dialog_message(MwMessage::Raise, {});
+        }
+    });
     server.installQuitCleanup();
 
     try {
@@ -145,6 +172,10 @@ int main(int argc, char* argv[]) {
     GuiStartup::SetupIconTheme();
 
     if (Configs::dataManager->settingsRepo->start_minimal) Configs::dataManager->settingsRepo->flag_tray = true;
+    // Launching straight into a quick switcher or toggle action keeps the main window in the tray.
+    if (!launchActions.isEmpty() && launchDeeplink.isEmpty() && launchFiles.isEmpty()) {
+        Configs::dataManager->settingsRepo->flag_tray = true;
+    }
     // Without a tray icon a hidden window has no way back, so autostart's -tray is dropped too.
     if (Configs::dataManager->settingsRepo->disable_tray) Configs::dataManager->settingsRepo->flag_tray = false;
 
@@ -172,6 +203,8 @@ int main(int argc, char* argv[]) {
     Deeplink_FlushPending();
     LaunchFiles_Submit(launchFiles);
     LaunchFiles_FlushPending();
+    for (const auto &action : launchActions) LaunchActions_Submit(action);
+    LaunchActions_FlushPending();
 
 #ifdef Q_OS_UNIX
     // Only right before exec(): a nested loop ahead of it would consume the signal while quit() is still a no-op.

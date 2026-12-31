@@ -1,3 +1,12 @@
+#### 0.1.1
+
+* Add CLI quick-switcher & remote action flags (`--profiles`, `--mode`, `--routing`, `--toggle-system-proxy`, `--toggle-tun`, `--toggle-connection`, `--help`) for Hyprland / Omarchy keybindings without raising the main window
+* Add compact floating Connection Mode popup (`TrayModeSelector`) mirroring tray menu toggles (System proxy, Tun mode, and Proxy only)
+* Open tray popups as parentless top-level windows with a focus-churn guard so Hyprland / Wayland places them on the active workspace and pressing the same shortcut again toggles the popup closed
+* Keep action-only cold starts minimized to tray when the tray is enabled
+* Fix `InstanceServer` `QLocalSocket` re-entrancy when a second instance disconnects immediately after sending a payload
+* Document Hyprland / Omarchy keybinding setup in `README.md`, `dist/hyprland/hyprland.lua`, and `dist/hyprland/hyprland.conf`
+
 #### 0.1.0
 
 Initial public release of **ShaNN**, a Linux-focused fork of [Throne](https://github.com/throneproj/Throne) (forked from 1.4.7 in December 2026).

@@ -37,6 +37,7 @@
 #include "include/ui/widget/DataView.hpp"
 #include "include/ui/widget/LiveChart.h"
 #include "include/ui/widget/StartStopButton.hpp"
+#include "include/ui/widget/TrayPopupFrame.hpp"
 
 #include "include/configs/generate.h"
 #include "include/database/GroupsRepo.h"
@@ -149,6 +150,9 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
     };
     MW_import_files = [this](const QStringList &paths) {
         QTimer::singleShot(0, this, [this, paths, gid = Configs::dataManager->settingsRepo->current_group] { importFromFiles(paths, gid); });
+    };
+    MW_handle_action = [this](const QString &action) {
+        QTimer::singleShot(0, this, [this, action] { handleLaunchAction(action); });
     };
 
     // Menu mirrors of settings that the API can change as well.
@@ -1050,6 +1054,8 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), ui(new Ui::MainWi
 }
 
 MainWindow::~MainWindow() {
+    if (trayPopup) trayPopup->close();
+    MW_handle_action = {};
     if (auto *h = Engine::host()) h->detachFrontEnd();
     SetUserLogSink({});
     SetDialogMessageSink({});

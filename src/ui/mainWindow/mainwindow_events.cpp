@@ -15,6 +15,7 @@
 #include "include/engine/EditLocks.h"
 #include "include/engine/connection/ConnectionManager.h"
 #include "include/ui/utils/ProcessIcon.h"
+#include "include/ui/widget/TrayModeSelector.hpp"
 #include "include/ui/widget/TrayProfileSelector.hpp"
 
 namespace {
@@ -215,8 +216,14 @@ void MainWindow::dropEvent(QDropEvent* event)
 }
 
 void MainWindow::openTraySelector(bool routing) {
+    const TrayPopupKind kind = routing ? TrayPopupKind::Routing : TrayPopupKind::Profiles;
+    if (trayPopup && trayPopup->isVisible() && trayPopupKind == kind) {
+        trayPopup->close();
+        trayPopupKind = TrayPopupKind::None;
+        return;
+    }
     // Recreated on each open; WA_DeleteOnClose frees the old one and clears the QPointer.
-    if (traySelector) traySelector->close();
+    if (trayPopup) trayPopup->close();
 
     TrayProfileSelector::Callbacks cb;
     cb.startProfile = [this](int id) { profile_start(id); };
@@ -236,9 +243,51 @@ void MainWindow::openTraySelector(bool routing) {
         return running ? running->name : QString();
     };
 
-    traySelector = new TrayProfileSelector(
-        routing ? TrayProfileSelector::Routing : TrayProfileSelector::Server, cb, this);
-    traySelector->popupAt(QCursor::pos());
+    // Parentless top-level window so Wayland/Hyprland opens it on the active workspace even when MainWindow is hidden or elsewhere.
+    trayPopupKind = kind;
+    trayPopup = new TrayProfileSelector(
+        routing ? TrayProfileSelector::Routing : TrayProfileSelector::Server, cb, nullptr);
+    trayPopup->popupAt(QCursor::pos());
+}
+
+void MainWindow::openTrayModeSelector() {
+    if (trayPopup && trayPopup->isVisible() && trayPopupKind == TrayPopupKind::Mode) {
+        trayPopup->close();
+        trayPopupKind = TrayPopupKind::None;
+        return;
+    }
+    if (trayPopup) trayPopup->close();
+
+    TrayModeSelector::Callbacks cb;
+    cb.isSystemProxy = []() { return Configs::dataManager->settingsRepo->spmode_system_proxy; };
+    cb.isTun = []() { return Configs::dataManager->settingsRepo->spmode_vpn; };
+    cb.setSystemProxy = [this](bool enable) { connection()->setSystemProxy(enable); };
+    cb.setTun = [this](bool enable) {
+        const auto state = connection()->connectionState();
+        if (state == ConnectionState::Connecting || state == ConnectionState::Stopping) return;
+        connection()->setTun(enable);
+    };
+
+    trayPopupKind = TrayPopupKind::Mode;
+    trayPopup = new TrayModeSelector(cb, nullptr);
+    trayPopup->popupAt(QCursor::pos());
+}
+
+void MainWindow::handleLaunchAction(const QString &action) {
+    qDebug() << "Handling launch action:" << action;
+    if (action == QLatin1String("profiles")) {
+        openTraySelector(false);
+    } else if (action == QLatin1String("routing")) {
+        openTraySelector(true);
+    } else if (action == QLatin1String("mode")) {
+        openTrayModeSelector();
+    } else if (action == QLatin1String("toggle-system-proxy")) {
+        toggle_system_proxy();
+    } else if (action == QLatin1String("toggle-tun")) {
+        toggle_tun();
+    } else if (action == QLatin1String("toggle-connection")) {
+        toggle_connection();
+    }
 }
 
 void MainWindow::keyPressEvent(QKeyEvent *event) {

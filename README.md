@@ -22,7 +22,7 @@
 - **Native Hysteria 2**: Built-in Hysteria 2 support including Gecko obfuscation.
 - **Custom Xray configs & inspection**: Full custom Xray JSON configs automatically wire into ShaNN's local inbounds and TUN DNS, and the **Inspect Xray Config** dialog lets you inspect the exact final JSON sent to `ShaNNCore`.
 - **Linux / Wayland / Hyprland first**:
-  - Native Wayland support (`QT_QPA_PLATFORM="wayland;xcb"`), `shann` Wayland `app_id`, and optional Hyprland Lua window rules (`/usr/share/doc/shann/hyprland.lua`, with a legacy `.conf` reference).
+  - Native Wayland support (`QT_QPA_PLATFORM="wayland;xcb"`), `shann` Wayland `app_id`, CLI quick-switcher popups (`--profiles`, `--mode`, `--routing`), and optional Hyprland Lua window rules (`/usr/share/doc/shann/hyprland.lua`, with a legacy `.conf` reference).
   - Live theme watching (including Omarchy `colors.toml` palettes) with dynamic monochrome tray icon tinting.
   - Wayland screen QR scanning via `xdg-desktop-portal` with `grim` fallback, and single-prompt `pkexec` elevation for TUN mode / kill switch.
   - Arch Linux `.pkg.tar.zst` packaging and `PKGBUILD`.
@@ -89,18 +89,37 @@ To produce an Arch `.pkg.tar.zst` package from a local build:
 make arch-pkg
 ```
 
-### Optional Hyprland Rules
+### Hyprland / Omarchy Quick Switcher & Keybindings
 
-ShaNN never modifies your Hyprland config automatically. If you want floating/centered behavior for the tray Quick Switcher popup, load the shipped Lua rules from your `~/.config/hypr/hyprland.lua`:
+ShaNN never modifies your Hyprland config automatically. Load the shipped window rules so the Quick Switcher popups float, center, and stay focused, then bind any of the CLI actions below (they talk to the running instance without raising the main window; pressing the same shortcut again closes the popup):
+
+| Command | Action |
+| --- | --- |
+| `shann --profiles` | Toggle profile switcher popup |
+| `shann --mode` | Toggle connection mode popup (System proxy / Tun mode / Proxy only) |
+| `shann --routing` | Toggle routing profile popup |
+| `shann --toggle-system-proxy` | Toggle System proxy |
+| `shann --toggle-tun` | Toggle Tun mode |
+| `shann --toggle-connection` | Start / stop the active profile |
+
+**Hyprland Lua / Omarchy 4** (`~/.config/hypr/hyprland.lua`):
 
 ```lua
 dofile("/usr/share/doc/shann/hyprland.lua")
+
+hl.bind("SUPER + ALT + P", hl.dsp.exec_cmd("shann --profiles"))
+hl.bind("SUPER + ALT + M", hl.dsp.exec_cmd("shann --mode"))
+hl.bind("SUPER + ALT + R", hl.dsp.exec_cmd("shann --routing"))
 ```
 
-For legacy `.conf`-based Hyprland setups, a reference file is also shipped at `/usr/share/doc/shann/hyprland.conf`:
+**Legacy Hyprland / Omarchy 1–3** (`~/.config/hypr/hyprland.conf` or `bindings.conf`):
 
 ```ini
 source = /usr/share/doc/shann/hyprland.conf
+
+bindd = SUPER ALT, P, ShaNN Profiles, exec, shann --profiles
+bindd = SUPER ALT, M, ShaNN Connection Mode, exec, shann --mode
+bindd = SUPER ALT, R, ShaNN Routing, exec, shann --routing
 ```
 
 ## License

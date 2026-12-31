@@ -8,9 +8,10 @@
 #include <QPalette>
 #include <QPushButton>
 #include <QScreen>
+#include <QTimer>
 #include <QVBoxLayout>
 
-TrayPopupFrame::TrayPopupFrame(QWidget *parent) : QFrame(parent) {
+TrayPopupFrame::TrayPopupFrame(QWidget *parent, bool showSearch) : QFrame(parent) {
     setObjectName(QStringLiteral("trayPopupFrame"));
     setWindowTitle(tr("ShaNN Quick Switcher"));
     // Translucent so the card's rounded corners come out anti-aliased; a bitmap mask would be jagged.
@@ -38,28 +39,34 @@ TrayPopupFrame::TrayPopupFrame(QWidget *parent) : QFrame(parent) {
     m_cardLayout->setContentsMargins(10, 10, 10, 10);
     m_cardLayout->setSpacing(6);
 
-    auto *searchRow = new QHBoxLayout();
-    m_search = new QLineEdit(m_card);
-    m_search->setObjectName(QStringLiteral("traySearch"));
-    m_search->setPlaceholderText(tr("Search…"));
-    m_search->setAccessibleName(tr("Search"));
-    m_search->setClearButtonEnabled(true);
-    m_search->installEventFilter(this);
-    m_search->setStyleSheet(QStringLiteral(
-        "QLineEdit#traySearch { border:1px solid %1; border-radius:8px; padding:5px 9px; background-color:%2; }")
-        .arg(border, base));
+    if (showSearch) {
+        auto *searchRow = new QHBoxLayout();
+        m_search = new QLineEdit(m_card);
+        m_search->setObjectName(QStringLiteral("traySearch"));
+        m_search->setPlaceholderText(tr("Search…"));
+        m_search->setAccessibleName(tr("Search"));
+        m_search->setClearButtonEnabled(true);
+        m_search->installEventFilter(this);
+        m_search->setStyleSheet(QStringLiteral(
+            "QLineEdit#traySearch { border:1px solid %1; border-radius:8px; padding:5px 9px; background-color:%2; }")
+            .arg(border, base));
+        searchRow->addWidget(m_search, 1);
+        searchRow->addWidget(createCloseButton());
+        m_cardLayout->addLayout(searchRow);
+    }
+}
+
+QPushButton *TrayPopupFrame::createCloseButton() {
     auto *closeBtn = new QPushButton(QStringLiteral("✕"), m_card);
     closeBtn->setFixedWidth(28);
     closeBtn->setToolTip(tr("Close"));
     closeBtn->setAccessibleName(closeBtn->toolTip());
-    searchRow->addWidget(m_search, 1);
-    searchRow->addWidget(closeBtn);
-    m_cardLayout->addLayout(searchRow);
-
     connect(closeBtn, &QPushButton::clicked, this, [this] { close(); });
+    return closeBtn;
 }
 
 void TrayPopupFrame::clearSearch() {
+    if (!m_search) return;
     m_search->blockSignals(true);
     m_search->clear();
     m_search->blockSignals(false);
@@ -89,10 +96,15 @@ void TrayPopupFrame::popupAt(const QPoint &globalPos) {
         move(x, y);
     }
 
+    // Don't let focus churn during show() dismiss the popup immediately (especially on Wayland keybinds).
+    m_armed = false;
     show();
     raise();
     activateWindow();
-    m_search->setFocus();
+    if (m_search) m_search->setFocus();
+    else if (m_list) m_list->setFocus();
+    else setFocus();
+    QTimer::singleShot(150, this, [this] { m_armed = true; });
     afterShow();
 }
 
@@ -106,7 +118,7 @@ void TrayPopupFrame::keyPressEvent(QKeyEvent *event) {
 
 bool TrayPopupFrame::eventFilter(QObject *watched, QEvent *event) {
     if (watched == this && event->type() == QEvent::WindowDeactivate) {
-        close();
+        if (m_armed) close();
         return false;
     }
     if (event->type() == QEvent::KeyPress) {
@@ -115,7 +127,7 @@ bool TrayPopupFrame::eventFilter(QObject *watched, QEvent *event) {
             close();
             return true;
         }
-        if (m_list && watched == m_search && key->key() == Qt::Key_Down && m_list->count() > 0) {
+        if (m_list && m_search && watched == m_search && key->key() == Qt::Key_Down && m_list->count() > 0) {
             m_list->setFocus();
             m_list->setCurrentRow(0);
             return true;

@@ -112,11 +112,22 @@ namespace GuiStartup {
     }
 
     void HandleLaunchLine([[maybe_unused]] QLocalSocket *socket, const QString &line) {
-        if (line.startsWith("throne://")) {
+        if (line.startsWith(QLatin1String(kLaunchActionPrefix))) {
+            LaunchActions_Submit(line);
+        } else if (line.startsWith("throne://")) {
             Deeplink_Submit(line);
         } else if (line.startsWith("file://")) {
             LaunchFiles_Submit({QUrl(line).toLocalFile()});
         }
+    }
+
+    bool ShouldRaiseOnLaunch(const QStringList &lines) {
+        if (lines.isEmpty()) return true;
+        const QLatin1String prefix(kLaunchActionPrefix);
+        for (const auto &line : lines) {
+            if (!line.startsWith(prefix)) return true;
+        }
+        return false;
     }
 
     void SetupIconTheme() {

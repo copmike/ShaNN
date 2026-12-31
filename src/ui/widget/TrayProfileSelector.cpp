@@ -265,19 +265,6 @@ void TrayProfileSelector::preparePopup() {
     rebuild();
 }
 
-void TrayProfileSelector::afterShow() {
-    // Don't let the focus churn during show() dismiss us immediately.
-    m_armed = false;
-    QTimer::singleShot(150, this, [this] { m_armed = true; });
-}
-
-bool TrayProfileSelector::event(QEvent *e) {
-    if (e->type() == QEvent::WindowDeactivate && m_armed) {
-        close();
-    }
-    return TrayPopupFrame::event(e);
-}
-
 bool TrayProfileSelector::eventFilter(QObject *obj, QEvent *e) {
     if (e->type() == QEvent::KeyPress) {
         auto *ke = static_cast<QKeyEvent *>(e);

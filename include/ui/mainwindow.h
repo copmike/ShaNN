@@ -59,7 +59,7 @@ namespace Engine {
 }
 
 class QMessageBox;
-class TrayProfileSelector;
+class TrayPopupFrame;
 class GlobalHotkeys;
 class CommandPalette;
 
@@ -236,8 +236,12 @@ private:
     QAction *trayConnectAction = nullptr;
     QAction *trayProfileAction = nullptr;
     QAction *trayRoutingAction = nullptr;
-    QPointer<TrayProfileSelector> traySelector;
+    enum class TrayPopupKind { None, Profiles, Routing, Mode };
+    QPointer<TrayPopupFrame> trayPopup;
+    TrayPopupKind trayPopupKind = TrayPopupKind::None;
     void openTraySelector(bool routing);
+    void openTrayModeSelector();
+    void handleLaunchAction(const QString &action);
     void setupTrayMenu();
     // DBusMenu may never send aboutToShow, so state changes call this instead.
     void refreshTrayMenu();

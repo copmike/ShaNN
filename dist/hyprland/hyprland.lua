@@ -26,5 +26,8 @@ hl.window_rule({
 --     center = true,
 -- })
 
--- Optional keybinding example for Hyprland Lua config:
+-- Optional keybinding examples for Hyprland Lua config (~/.config/hypr/hyprland.lua):
 -- hl.bind("CTRL + ALT + S", hl.dsp.exec_cmd("shann"))
+-- hl.bind("SUPER + ALT + P", hl.dsp.exec_cmd("shann --profiles"))
+-- hl.bind("SUPER + ALT + M", hl.dsp.exec_cmd("shann --mode"))
+-- hl.bind("SUPER + ALT + R", hl.dsp.exec_cmd("shann --routing"))

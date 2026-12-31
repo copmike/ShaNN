@@ -61,6 +61,9 @@ inline std::function<void(QString)> MW_handle_deeplink;
 // Set by MainWindow; marshals to the UI thread.
 inline std::function<void(QStringList)> MW_import_files;
 
+// Set by MainWindow; marshals to the UI thread.
+inline std::function<void(QString)> MW_handle_action;
+
 // The pending buffer covers URLs arriving before the main window exists.
 QString Deeplink_ExtractFromArgs(const QStringList &args);
 void Deeplink_Submit(const QString &url);
@@ -73,7 +76,14 @@ void LaunchFiles_Submit(const QStringList &paths);
 void LaunchFiles_FlushPending();
 QStringList LaunchFiles_TakePending();
 
-// Drops the links and files to import, so a relaunch does not import them again.
+// Action flags (--profiles, --routing, --mode, --toggle-*) encoded as "shann-action:<name>" lines.
+inline constexpr auto kLaunchActionPrefix = "shann-action:";
+QStringList LaunchActions_ExtractFromArgs(const QStringList &args);
+void LaunchActions_Submit(const QString &action);
+void LaunchActions_FlushPending();
+QStringList LaunchActions_TakePending();
+
+// Drops the links, files and one-shot action flags, so a relaunch does not replay them.
 QStringList LaunchArgs_WithoutPayload(const QStringList &args);
 
 class QThread;

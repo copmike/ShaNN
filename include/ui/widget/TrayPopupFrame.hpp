@@ -5,16 +5,17 @@
 class QKeyEvent;
 class QLineEdit;
 class QListWidget;
+class QPushButton;
 class QVBoxLayout;
 
-// Shared chrome for the tray popups: frameless always-on-top card, search row with close button, screen-clamped placement; subclasses own the list and item activation.
+// Shared chrome for the tray popups: frameless always-on-top card, optional search row with close button, screen-clamped placement; subclasses own the list and item activation.
 class TrayPopupFrame : public QFrame {
     Q_OBJECT
 
 public:
-    explicit TrayPopupFrame(QWidget *parent = nullptr);
+    explicit TrayPopupFrame(QWidget *parent = nullptr, bool showSearch = true);
 
-    // preparePopup(), size to fit, clamp to the screen under globalPos, show, focus the search box, afterShow().
+    // preparePopup(), size to fit, clamp to the screen under globalPos, show, focus the search box (or list), afterShow().
     void popupAt(const QPoint &globalPos);
 
 protected:
@@ -24,6 +25,7 @@ protected:
     virtual void preparePopup() = 0;
     virtual void afterShow() {}
 
+    QPushButton *createCloseButton();
     void clearSearch();
     void setListWidget(QListWidget *list);
 
@@ -31,4 +33,5 @@ protected:
     QVBoxLayout *m_cardLayout = nullptr;
     QLineEdit *m_search = nullptr;
     QListWidget *m_list = nullptr;
+    bool m_armed = false;
 };

@@ -631,10 +631,64 @@ QStringList LaunchFiles_ExtractFromArgs(const QStringList &args, const QDir &lau
     return files;
 }
 
+static QString launchActionNameFromArg(const QString &arg) {
+    static const QStringList actions = {
+        QStringLiteral("profiles"),
+        QStringLiteral("routing"),
+        QStringLiteral("mode"),
+        QStringLiteral("toggle-system-proxy"),
+        QStringLiteral("toggle-tun"),
+        QStringLiteral("toggle-connection"),
+    };
+    const int dashes = arg.startsWith(QLatin1String("--")) ? 2 : (arg.startsWith('-') ? 1 : 0);
+    if (dashes == 0) return {};
+    const QString name = arg.mid(dashes);
+    return actions.contains(name) ? name : QString();
+}
+
+static QStringList g_pendingActions;
+
+QStringList LaunchActions_ExtractFromArgs(const QStringList &args) {
+    QStringList out;
+    for (int i = 1; i < args.size(); i++) {
+        if (launchArgTakesValue(args[i])) {
+            i++;
+            continue;
+        }
+        if (const QString name = launchActionNameFromArg(args[i]); !name.isEmpty()) {
+            out << (QLatin1String(kLaunchActionPrefix) + name);
+        }
+    }
+    return out;
+}
+
+void LaunchActions_Submit(const QString &action) {
+    const QLatin1String prefix(kLaunchActionPrefix);
+    const QString name = action.startsWith(prefix) ? action.mid(prefix.size()) : action;
+    if (name.isEmpty()) return;
+    if (MW_handle_action) {
+        MW_handle_action(name);
+    } else {
+        g_pendingActions << name; // main window not up yet; replayed by LaunchActions_FlushPending
+    }
+}
+
+void LaunchActions_FlushPending() {
+    if (g_pendingActions.isEmpty() || !MW_handle_action) return;
+    const QStringList actions = g_pendingActions;
+    g_pendingActions.clear();
+    for (const auto &action : actions) MW_handle_action(action);
+}
+
+QStringList LaunchActions_TakePending() {
+    return std::exchange(g_pendingActions, {});
+}
+
 QStringList LaunchArgs_WithoutPayload(const QStringList &args) {
     QStringList kept;
     for (int i = 0; i < args.size(); i++) {
         if (i > 0 && !args[i].startsWith('-')) continue;
+        if (i > 0 && !launchActionNameFromArg(args[i]).isEmpty()) continue;
         kept << args[i];
         if (i > 0 && launchArgTakesValue(args[i]) && i + 1 < args.size()) kept << args[++i];
     }

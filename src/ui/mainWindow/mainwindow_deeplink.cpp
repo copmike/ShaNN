@@ -385,6 +385,7 @@ void MainWindow::dialog_message_impl(MwMessage cmd, const QStringList &) {
         exitController()->requestExit(ExitReason::Restart, false);
         break;
     case MwMessage::Raise:
+        qDebug() << "Raising main window";
         ActivateWindow(this);
         break;
     }
