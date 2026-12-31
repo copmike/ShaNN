@@ -3,50 +3,114 @@
 #include "include/database/SettingsRepo.h"
 #include "include/global/Configs.hpp"
 
+#include <QHostAddress>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QSet>
+#include <QUrl>
 
 namespace Configs::gen {
     namespace {
-        QJsonValue xrayDnsServerValue(const QString &raw, const QJsonArray &domains = {}) {
-            DnsAddress parsed;
-            if (!ParseDnsAddress(raw.trimmed(), &parsed)) {
-                const QString fallback = raw.trimmed();
-                if (domains.isEmpty()) return fallback;
-                return QJsonObject{{"address", fallback}, {"domains", domains}};
-            }
-            if (parsed.type == "local" || parsed.type == "localhost" || parsed.type == "dhcp") {
-                if (domains.isEmpty()) return QStringLiteral("localhost");
-                return QJsonObject{{"address", QStringLiteral("localhost")}, {"domains", domains}};
-            }
+        constexpr auto kDefaultRemoteDns = "https://1.1.1.1/dns-query";
+        constexpr auto kDefaultRemoteFallbackDns = "https://8.8.8.8/dns-query";
+        constexpr auto kDefaultDirectLocalDns = "https+local://1.1.1.1/dns-query";
 
-            QString address;
-            if (parsed.type == "udp" || parsed.type.isEmpty()) {
-                address = parsed.server;
-            } else if (parsed.type == "https" || parsed.type == "h3") {
-                const QString host = parsed.server.contains(':') ? QStringLiteral("[%1]").arg(parsed.server) : parsed.server;
-                address = QStringLiteral("https://%1").arg(host);
-                if (parsed.port > 0 && parsed.port != 443) address += QStringLiteral(":%1").arg(parsed.port);
-                address += parsed.path.isEmpty() ? QStringLiteral("/dns-query") : parsed.path;
-            } else {
-                address = QStringLiteral("%1://%2").arg(parsed.type, parsed.server);
-            }
-
-            QJsonObject obj{{"address", address}};
-            if (parsed.port > 0 && parsed.type != "https" && parsed.type != "h3") obj["port"] = parsed.port;
-            if (!domains.isEmpty()) obj["domains"] = domains;
-            if (domains.isEmpty() && parsed.type == "udp" && parsed.port <= 0) return address;
-            return obj;
+        bool isIpLiteral(const QString &host) {
+            QString h = host.trimmed();
+            if (h.startsWith(u'[') && h.endsWith(u']')) h = h.mid(1, h.size() - 2);
+            return !h.isEmpty() && !QHostAddress(h).isNull();
         }
 
-        bool isLocalDnsAddress(const QString &raw) {
+        QString bracketHost(const QString &host) {
+            return host.contains(u':') && !host.startsWith(u'[') ? QStringLiteral("[%1]").arg(host) : host;
+        }
+
+        bool isLocalSystemResolver(const QString &raw) {
+            const QString lower = raw.trimmed().toLower();
+            return lower == QLatin1String("localhost") ||
+                   lower == QLatin1String("local") ||
+                   lower == QLatin1String("dhcp") ||
+                   lower.startsWith(QLatin1String("dhcp://"));
+        }
+
+        struct NormalizedDnsServer {
+            QString address;
+            QString host;
+            bool isLocalSystem = false;
+            bool isDirectLocal = false; // +local scheme (dials via DialSystem, never loops through router/proxy)
+        };
+
+        // Translates a user DNS entry into an Xray-core-supported address.
+        // Legacy sing-box schemes (tls://, h3://, quic://) are transparently upgraded so saved configs keep working securely.
+        NormalizedDnsServer normalizeXrayDnsServer(const QString &raw, bool forceLocalDirect) {
             const QString trimmed = raw.trimmed();
-            DnsAddress parsed;
-            if (!ParseDnsAddress(trimmed, &parsed)) {
-                const QString lower = trimmed.toLower();
-                return lower == QLatin1String("localhost") || lower == QLatin1String("local") || lower == QLatin1String("dhcp");
+            if (trimmed.isEmpty()) return {};
+            if (isLocalSystemResolver(trimmed)) {
+                return {QStringLiteral("localhost"), QString(), true, true};
             }
-            return parsed.type == "local" || parsed.type == "localhost" || parsed.type == "dhcp";
+
+            const bool hasScheme = trimmed.contains(QLatin1String("://"));
+            const QUrl url(hasScheme ? trimmed : QStringLiteral("udp://") + trimmed);
+            if (!url.isValid() || url.host().isEmpty()) {
+                return {trimmed, QString(), false, false};
+            }
+
+            QString scheme = url.scheme().toLower();
+            QString host = url.host();
+            if (host.startsWith(u'[') && host.endsWith(u']')) host = host.mid(1, host.size() - 2);
+            int port = url.port(0);
+            QString path = url.path();
+
+            // Upgrade legacy sing-box schemes unsupported by Xray-core.
+            if (scheme == QLatin1String("tls")) {
+                scheme = QStringLiteral("https");
+                if (port == 853) port = 0; // DoT default port does not apply to DoH
+                if (path.isEmpty() || path == QLatin1String("/")) path = QStringLiteral("/dns-query");
+            } else if (scheme == QLatin1String("h3")) {
+                scheme = QStringLiteral("https");
+            } else if (scheme == QLatin1String("quic")) {
+                scheme = QStringLiteral("quic+local");
+            }
+
+            if (forceLocalDirect) {
+                if (scheme == QLatin1String("https")) scheme = QStringLiteral("https+local");
+                else if (scheme == QLatin1String("https+one")) scheme = QStringLiteral("https+local+one");
+                else if (scheme == QLatin1String("h2c")) scheme = QStringLiteral("h2c+local");
+                else if (scheme == QLatin1String("h2c+one")) scheme = QStringLiteral("h2c+local+one");
+                else if (scheme == QLatin1String("tcp")) scheme = QStringLiteral("tcp+local");
+                else if (scheme == QLatin1String("udp")) scheme = QStringLiteral("udp+local");
+            }
+
+            const bool isDoh = scheme.startsWith(QLatin1String("https")) || scheme.startsWith(QLatin1String("h2c"));
+            const bool isDirectLocal = scheme.contains(QLatin1String("+local"));
+            const QString formattedHost = bracketHost(host);
+
+            QString address;
+            if (isDoh) {
+                const int defaultPort = scheme.startsWith(QLatin1String("h2c")) ? 80 : 443;
+                address = QStringLiteral("%1://%2").arg(scheme, formattedHost);
+                if (port > 0 && port != defaultPort) address += QStringLiteral(":%1").arg(port);
+                address += (path.isEmpty() || path == QLatin1String("/")) ? QStringLiteral("/dns-query") : path;
+            } else if (scheme == QLatin1String("quic+local")) {
+                address = QStringLiteral("quic+local://%1").arg(formattedHost);
+                if (port > 0 && port != 853) address += QStringLiteral(":%1").arg(port);
+            } else if (scheme == QLatin1String("udp") && !hasScheme && (port <= 0 || port == 53)) {
+                // Plain IP/host UDP server
+                address = host;
+            } else {
+                address = QStringLiteral("%1://%2").arg(scheme, formattedHost);
+                if (port > 0 && port != 53) address += QStringLiteral(":%1").arg(port);
+            }
+
+            return {address, host, false, isDirectLocal};
+        }
+
+        QJsonValue xrayDnsServerObject(const QString &address, const QJsonArray &domains = {}, bool skipFallback = false) {
+            if (domains.isEmpty() && !skipFallback) return address;
+            QJsonObject obj{{"address", address}};
+            if (!domains.isEmpty()) obj["domains"] = domains;
+            if (skipFallback) obj["skipFallback"] = true;
+            return obj;
         }
 
         QString queryStrategy(bool disableV6) {
@@ -56,29 +120,127 @@ namespace Configs::gen {
             if (s == "ipv6_only") return QStringLiteral("UseIPv6");
             return QStringLiteral("UseIP");
         }
+
+        void collectDomainCandidate(const QString &raw, QSet<QString> &out) {
+            QString host = raw.trimmed().toLower();
+            if (host.isEmpty()) return;
+            // Strip host:port if endpoint-style (e.g. WireGuard peers.endpoint "vpn.example.com:51820")
+            if (host.startsWith(u'[')) {
+                const int end = host.indexOf(u']');
+                if (end > 0) host = host.mid(1, end - 1);
+            } else if (host.count(u':') == 1) {
+                host = host.section(u':', 0, 0);
+            }
+            if (host.isEmpty() || host == QLatin1String("localhost") || isIpLiteral(host)) return;
+            out.insert(host);
+        }
+
+        // Collects domain hostnames dialed by outbounds so TUN mode can bootstrap them via direct encrypted DNS without deadlocking through proxy.
+        QSet<QString> collectOutboundServerDomains(const QJsonArray &outbounds) {
+            QSet<QString> domains;
+            for (const auto &v : outbounds) {
+                if (!v.isObject()) continue;
+                const QJsonObject ob = v.toObject();
+                const QString proto = ob.value("protocol").toString().toLower();
+                if (proto == QLatin1String("freedom") || proto == QLatin1String("blackhole") || proto == QLatin1String("dns")) {
+                    continue;
+                }
+                const QJsonObject settings = ob.value("settings").toObject();
+                collectDomainCandidate(settings.value("address").toString(), domains);
+                for (const auto &item : settings.value("vnext").toArray()) {
+                    collectDomainCandidate(item.toObject().value("address").toString(), domains);
+                }
+                for (const auto &item : settings.value("servers").toArray()) {
+                    collectDomainCandidate(item.toObject().value("address").toString(), domains);
+                }
+                for (const auto &item : settings.value("peers").toArray()) {
+                    collectDomainCandidate(item.toObject().value("endpoint").toString(), domains);
+                }
+            }
+            return domains;
+        }
     }
 
     void buildDNSSection(BuildContext &ctx) {
-        const auto remoteList = SplitDnsAddresses(ctx.dns.remote_dns);
-        const auto directList = SplitDnsAddresses(ctx.dns.direct_dns);
-        QString remoteAddr = remoteList.isEmpty() ? QStringLiteral("https://8.8.8.8/dns-query") : remoteList.first();
-        QString directAddr = directList.isEmpty() ? QStringLiteral("localhost") : directList.first();
-        if (ctx.tunEnabled) {
-            if (isLocalDnsAddress(remoteAddr)) remoteAddr = QStringLiteral("https://8.8.8.8/dns-query");
-            if (isLocalDnsAddress(directAddr)) directAddr = remoteAddr;
+        const auto rawRemoteList = SplitDnsAddresses(ctx.dns.remote_dns);
+        const auto rawDirectList = SplitDnsAddresses(ctx.dns.direct_dns);
+
+        QList<NormalizedDnsServer> remoteServers;
+        QSet<QString> seenRemote;
+        for (const auto &raw : rawRemoteList) {
+            auto norm = normalizeXrayDnsServer(raw, false);
+            if (norm.address.isEmpty()) continue;
+            if (ctx.tunEnabled && norm.isLocalSystem) continue;
+            if (seenRemote.contains(norm.address)) continue;
+            seenRemote.insert(norm.address);
+            remoteServers.append(norm);
+        }
+        if (remoteServers.isEmpty()) {
+            remoteServers.append(normalizeXrayDnsServer(QString::fromLatin1(kDefaultRemoteDns), false));
+            remoteServers.append(normalizeXrayDnsServer(QString::fromLatin1(kDefaultRemoteFallbackDns), false));
+        }
+
+        // Direct DNS: in TUN mode, never emit "localhost" (which loops through TUN) and ensure +local so direct lookups bypass proxy.
+        NormalizedDnsServer directPrimary;
+        for (const auto &raw : rawDirectList) {
+            auto norm = normalizeXrayDnsServer(raw, ctx.tunEnabled);
+            if (norm.address.isEmpty()) continue;
+            if (ctx.tunEnabled && norm.isLocalSystem) continue;
+            directPrimary = norm;
+            break;
+        }
+        if (directPrimary.address.isEmpty()) {
+            directPrimary = normalizeXrayDnsServer(
+                QString::fromLatin1(kDefaultDirectLocalDns), true);
+        }
+
+        // IP-addressed direct encrypted bootstrap server for resolving proxy/DoH server hostnames without circular dependencies.
+        const QString bootstrapAddress =
+            (directPrimary.isDirectLocal && !directPrimary.isLocalSystem && isIpLiteral(directPrimary.host))
+                ? directPrimary.address
+                : QString::fromLatin1(kDefaultDirectLocalDns);
+
+        QSet<QString> bootstrapDomains = collectOutboundServerDomains(ctx.outbounds);
+        for (const auto &s : remoteServers) {
+            if (!s.host.isEmpty() && !isIpLiteral(s.host)) bootstrapDomains.insert(s.host.toLower());
+        }
+        if (!directPrimary.host.isEmpty() && !isIpLiteral(directPrimary.host)) {
+            bootstrapDomains.insert(directPrimary.host.toLower());
         }
 
         QJsonArray servers;
+
+        // Bootstrap proxy & DoH server hostnames directly over encrypted DoH (+local) so TUN mode never deadlocks.
+        if (!bootstrapDomains.isEmpty()) {
+            QStringList sorted = bootstrapDomains.values();
+            sorted.sort();
+            QJsonArray domainRules;
+            for (const auto &d : sorted) domainRules.append(QStringLiteral("full:") + d);
+            servers.append(xrayDnsServerObject(bootstrapAddress, domainRules, true));
+        }
+
         if (ctx.dns.enable_dns_routing && ctx.routeProfile != nullptr) {
             for (const auto &group : ctx.routeProfile->get_routed_sites()) {
                 QJsonArray domains;
                 for (const auto &site : group.sites) domains.append(site);
                 if (domains.isEmpty()) continue;
-                servers.append(xrayDnsServerValue(group.direct ? directAddr : remoteAddr, domains));
+                const QString targetAddr = group.direct ? directPrimary.address : remoteServers.first().address;
+                servers.append(xrayDnsServerObject(targetAddr, domains));
             }
         }
-        servers.append(xrayDnsServerValue(remoteAddr));
-        if (directAddr != remoteAddr) servers.append(xrayDnsServerValue(directAddr));
+
+        const bool defaultIsDirect = (ctx.routeProfile != nullptr && ctx.routeProfile->defaultOutboundID == directID);
+        QSet<QString> appendedUnscoped;
+        if (defaultIsDirect) {
+            appendedUnscoped.insert(directPrimary.address);
+            servers.append(xrayDnsServerObject(directPrimary.address));
+        } else {
+            for (const auto &s : remoteServers) {
+                if (appendedUnscoped.contains(s.address)) continue;
+                appendedUnscoped.insert(s.address);
+                servers.append(xrayDnsServerObject(s.address));
+            }
+        }
 
         QJsonObject dnsObj{
             {"servers", servers},

@@ -659,3 +659,102 @@ func TestProcessBypassRoutingRule(t *testing.T) {
 	}
 }
 
+func TestTunDnsSecureDefaults(t *testing.T) {
+	cfg := `{
+		"dns": {
+			"queryStrategy": "UseIPv4",
+			"servers": [
+				{
+					"address": "https+local://1.1.1.1/dns-query",
+					"domains": ["full:example.com"],
+					"skipFallback": true
+				},
+				"https://1.1.1.1/dns-query",
+				"https://8.8.8.8/dns-query"
+			]
+		},
+		"inbounds": [
+			{
+				"tag": "tun-in",
+				"protocol": "tun",
+				"settings": {
+					"name": "throne-tun",
+					"mtu": 1500,
+					"gateway": ["172.19.0.1/30"],
+					"dns": ["172.19.0.2"],
+					"autoSystemRoutingTable": ["0.0.0.0/0"],
+					"autoSystemDnsToGateway": true
+				}
+			}
+		],
+		"outbounds": [
+			{
+				"tag": "proxy",
+				"protocol": "vless",
+				"settings": {
+					"address": "example.com",
+					"port": 443,
+					"id": "11111111-1111-1111-1111-111111111111",
+					"encryption": "none"
+				}
+			},
+			{
+				"tag": "direct",
+				"protocol": "freedom"
+			},
+			{
+				"tag": "dns-out",
+				"protocol": "dns"
+			}
+		],
+		"routing": {
+			"domainStrategy": "IPIfNonMatch",
+			"rules": [
+				{
+					"type": "field",
+					"inboundTag": ["tun-in"],
+					"port": "53",
+					"outboundTag": "dns-out"
+				},
+				{
+					"type": "field",
+					"network": "tcp,udp",
+					"outboundTag": "proxy"
+				}
+			]
+		}
+	}`
+	if err := CheckXrayConfig(cfg); err != nil {
+		t.Fatalf("CheckXrayConfig failed: %v", err)
+	}
+	inst, err := CreateXrayInstance(cfg)
+	if err != nil {
+		t.Fatalf("CreateXrayInstance failed: %v", err)
+	}
+	defer func() { _ = inst.Close() }()
+
+	dnsFeature, ok := inst.DNS.(*appdns.DNS)
+	if !ok {
+		t.Fatalf("expected *appdns.DNS, got %T", inst.DNS)
+	}
+	if dnsFeature.MayUseSystemResolver() {
+		t.Fatal("expected MayUseSystemResolver() to be false for DoH/+local TUN DNS config")
+	}
+
+	tunCtx := session.ContextWithInbound(inst.Ctx, &session.Inbound{
+		Name:   "tun",
+		Tag:    "tun-in",
+		Source: xnet.UDPDestination(xnet.IPAddress([]byte{172, 19, 0, 1}), 49152),
+	})
+	tunCtx = session.ContextWithOutbounds(tunCtx, []*session.Outbound{{
+		Target: xnet.UDPDestination(xnet.IPAddress([]byte{172, 19, 0, 2}), 53),
+	}})
+	route, err := inst.Router.PickRoute(routingsession.AsRoutingContext(tunCtx))
+	if err != nil {
+		t.Fatalf("PickRoute for tun-in DNS failed: %v", err)
+	}
+	if got := route.GetOutboundTag(); got != "dns-out" {
+		t.Fatalf("expected tun-in port 53 to route to dns-out, got %q", got)
+	}
+}
+

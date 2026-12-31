@@ -16,13 +16,26 @@ namespace DnsServerHistory {
     constexpr int maxEntries = 8;
 
     const QStringList& RemotePresets() {
-        static const QStringList presets = {"https://8.8.8.8/dns-query", "tls://8.8.8.8", "tls://1.1.1.1", "8.8.8.8", "1.1.1.1",
-                                            "https://1.1.1.1/dns-query, https://8.8.8.8/dns-query"};
+        static const QStringList presets = {
+            "https://1.1.1.1/dns-query, https://8.8.8.8/dns-query",
+            "https://1.1.1.1/dns-query",
+            "https://8.8.8.8/dns-query",
+            "https://9.9.9.9/dns-query",
+            "https+local://1.1.1.1/dns-query",
+            "quic+local://dns.adguard-dns.com",
+        };
         return presets;
     }
 
     const QStringList& DirectPresets() {
-        static const QStringList presets = {"localhost", "223.5.5.5", "119.29.29.29", "178.22.122.100", "https://77.88.8.8/dns-query", "77.88.8.8"};
+        static const QStringList presets = {
+            "https+local://1.1.1.1/dns-query",
+            "https+local://8.8.8.8/dns-query",
+            "https+local://9.9.9.9/dns-query",
+            "https+local://223.5.5.5/dns-query",
+            "localhost",
+            "udp+local://1.1.1.1",
+        };
         return presets;
     }
 
@@ -57,7 +70,7 @@ RouteDnsEditor::RouteDnsEditor(const Configs::RouteProfile& profile, QWidget* pa
     auto* grid = new QGridLayout(fields);
     grid->setContentsMargins(0, 0, 0, 0);
 
-    const QString serverHint = tr("DNS servers, e.g. tls://8.8.8.8, https://domain/path or localhost.");
+    const QString serverHint = tr("DNS servers, e.g. https://1.1.1.1/dns-query, https+local://1.1.1.1/dns-query, or quic+local://dns.adguard-dns.com.");
     const auto& settings = *Configs::dataManager->settingsRepo;
 
     auto* remoteLabel = new QLabel(tr("Remote DNS"), fields);

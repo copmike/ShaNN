@@ -509,7 +509,7 @@ DnsServerListEdit::DnsServerListEdit(QWidget *parent) : QWidget(parent) {
 
     // Both lie over the band under the rows, one at a time; the edit comes first in the focus chain, so closing it hands focus to the add row.
     customEdit = new QLineEdit(this);
-    customEdit->setPlaceholderText(tr("Address, e.g. tls://1.1.1.1"));
+    customEdit->setPlaceholderText(tr("Address, e.g. https://1.1.1.1/dns-query"));
     customEdit->hide();
     addRow = new AddRow(rows, this);
     addMenu = new QMenu(addRow);

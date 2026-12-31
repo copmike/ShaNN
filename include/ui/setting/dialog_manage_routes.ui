@@ -259,7 +259,7 @@
           <item row="0" column="0" alignment="Qt::AlignmentFlag::AlignTop">
            <widget class="QLabel" name="label_9">
             <property name="toolTip">
-             <string>Remote DNS servers, e.g. tls://8.8.8.8 or https://domain/path.</string>
+             <string>Remote DNS servers (DoH/DoQ/TCP/UDP), e.g. https://1.1.1.1/dns-query or https://8.8.8.8/dns-query.</string>
             </property>
             <property name="text">
              <string>Remote DNS</string>
@@ -289,7 +289,7 @@
           <item row="1" column="0" alignment="Qt::AlignmentFlag::AlignTop">
            <widget class="QLabel" name="label_8">
             <property name="toolTip">
-             <string>DNS servers for direct traffic. Default: localhost.</string>
+             <string>DNS servers for direct traffic, e.g. https+local://1.1.1.1/dns-query or localhost.</string>
             </property>
             <property name="text">
              <string>Direct DNS</string>

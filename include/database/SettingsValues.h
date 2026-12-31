@@ -146,9 +146,9 @@ namespace Configs {
         QStringList process_bypass_list = {};
         int route_auto_update = -1440;
         qint64 route_auto_update_last = 0;
-        QString remote_dns = "https://8.8.8.8/dns-query";
+        QString remote_dns = "https://1.1.1.1/dns-query, https://8.8.8.8/dns-query";
         bool remote_dns_disable_ipv6 = false;
-        QString direct_dns = "localhost";
+        QString direct_dns = "https+local://1.1.1.1/dns-query";
         bool direct_dns_disable_ipv6 = false;
         QStringList remote_dns_history = {};
         QStringList direct_dns_history = {};
