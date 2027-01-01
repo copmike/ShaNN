@@ -1389,3 +1389,33 @@ func TestWireGuardSalamanderWithAetherNoizeEndToEnd(t *testing.T) {
 	}
 }
 
+func TestTuneUDPSocketBuffersAndPolicyBufferSize(t *testing.T) {
+	conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("ListenPacket: %v", err)
+	}
+	defer conn.Close()
+
+	raw, err := conn.(*net.UDPConn).SyscallConn()
+	if err != nil {
+		t.Fatalf("SyscallConn: %v", err)
+	}
+	tuneUDPSocketBuffers(raw)
+
+	cfg := `{
+		"policy": {
+			"levels": {
+				"0": { "bufferSize": 2048 }
+			},
+			"system": {
+				"statsOutboundUplink": true,
+				"statsOutboundDownlink": true
+			}
+		},
+		"outbounds": [{"protocol": "freedom", "tag": "direct"}]
+	}`
+	if err := CheckXrayConfig(cfg); err != nil {
+		t.Fatalf("CheckXrayConfig(policy bufferSize): %v", err)
+	}
+}
+

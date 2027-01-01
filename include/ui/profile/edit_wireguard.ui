@@ -145,29 +145,6 @@
     <widget class="QComboBox" name="obfuscation"/>
    </item>
    <item row="9" column="0">
-    <widget class="QLabel" name="rotate_local_port_l">
-     <property name="toolTip">
-      <string>Periodically bind a fresh ephemeral UDP source port (udphop intervalLocal, 15–25 s) so DPI-blackholed flows recover without Stop/Start. Client-only.</string>
-     </property>
-     <property name="text">
-      <string>Rotate Local Port</string>
-     </property>
-     <property name="buddy">
-      <cstring>rotate_local_port</cstring>
-     </property>
-    </widget>
-   </item>
-   <item row="9" column="1">
-    <widget class="QCheckBox" name="rotate_local_port">
-     <property name="toolTip">
-      <string>Periodically bind a fresh ephemeral UDP source port (udphop intervalLocal, 15–25 s) so DPI-blackholed flows recover without Stop/Start. Client-only.</string>
-     </property>
-     <property name="text">
-      <string>Enable (udphop, 15–25 s)</string>
-     </property>
-    </widget>
-   </item>
-   <item row="10" column="0">
     <widget class="QLabel" name="finalmask_l">
      <property name="toolTip">
       <string>Xray streamSettings.finalmask JSON for WireGuard UDP transport.</string>
@@ -180,7 +157,7 @@
      </property>
     </widget>
    </item>
-   <item row="10" column="1">
+   <item row="9" column="1">
     <widget class="QPushButton" name="finalmask_edit">
      <property name="text">
       <string>Not set</string>
@@ -199,7 +176,6 @@
   <tabstop>mtu</tabstop>
   <tabstop>workers</tabstop>
   <tabstop>obfuscation</tabstop>
-  <tabstop>rotate_local_port</tabstop>
   <tabstop>finalmask_edit</tabstop>
  </tabstops>
  <resources/>

@@ -31,6 +31,14 @@ namespace Configs {
             system["statsOutboundUplink"] = true;
             system["statsOutboundDownlink"] = true;
             policy["system"] = system;
+            auto levels = policy.value("levels").toObject();
+            auto level0 = levels.value("0").toObject();
+            if (!level0.contains("bufferSize")) {
+                // 2 MiB per connection (in KiB); Xray's default 512 KiB is below WireGuard's 1 MiB TCP window.
+                level0["bufferSize"] = 2048;
+            }
+            levels["0"] = level0;
+            policy["levels"] = levels;
             config["policy"] = policy;
         }
 

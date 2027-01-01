@@ -22,15 +22,9 @@ var (
 	egressState atomic.Pointer[egressTarget]
 )
 
-// SetEgress installs a process-wide dialer controller (once) and updates the
-// interface/mark used to bind outbound Xray sockets.
-func SetEgress(iface string, mark uint32) {
+func ensureDialerController() {
 	egressOnce.Do(func() {
 		_ = internet.RegisterDialerController(func(network, address string, c syscall.RawConn) error {
-			target := egressState.Load()
-			if target == nil || (target.iface == "" && target.mark == 0) {
-				return nil
-			}
 			if strings.HasPrefix(network, "unix") {
 				return nil
 			}
@@ -43,15 +37,29 @@ func SetEgress(iface string, mark uint32) {
 					return nil
 				}
 			}
+			if strings.HasPrefix(network, "udp") {
+				tuneUDPSocketBuffers(c)
+			}
+			target := egressState.Load()
+			if target == nil || (target.iface == "" && target.mark == 0) {
+				return nil
+			}
 			return bindSocketEgress(c, target.iface, target.mark)
 		})
 	})
+}
+
+// SetEgress installs a process-wide dialer controller (once) and updates the
+// interface/mark used to bind outbound Xray sockets.
+func SetEgress(iface string, mark uint32) {
+	ensureDialerController()
 	egressState.Store(&egressTarget{iface: iface, mark: mark})
 }
 
-// Preparer configures egress binding before an Xray instance starts.
+// Preparer configures egress binding and UDP socket buffer tuning before an Xray instance starts.
 func Preparer(egress func() (string, uint32)) func(*core.Instance) error {
 	return func(_ *core.Instance) error {
+		ensureDialerController()
 		if egress != nil {
 			SetEgress(egress())
 		}

@@ -33,26 +33,6 @@ namespace {
         return {};
     }
 
-    QJsonObject makeLocalUdpHopMask() {
-        return QJsonObject{
-            {QStringLiteral("type"), QStringLiteral("udphop")},
-            {QStringLiteral("settings"), QJsonObject{
-                {QStringLiteral("mode"), QStringLiteral("intervalLocal")},
-                {QStringLiteral("interval"), QStringLiteral("15-25")},
-            }},
-        };
-    }
-
-    bool isLocalUdpHopMask(const QJsonObject &obj) {
-        if (maskTypeLower(obj) != QLatin1String("udphop")) return false;
-        const auto mode = obj.value(QStringLiteral("settings")).toObject()
-                              .value(QStringLiteral("mode")).toString().trimmed().toLower();
-        for (const auto &part : mode.split(u',', Qt::SkipEmptyParts)) {
-            if (part.trimmed() == QLatin1String("intervallocal")) return true;
-        }
-        return false;
-    }
-
     // Rebuilds finalmask.udp in canonical Xray order:
     //   [non-noise/non-dialer masks (e.g. salamander), noise (optional), dialer masks (e.g. udphop)].
     void rebuildUdpMasks(QJsonObject &finalmask, const QJsonArray &inner, const QJsonObject &noiseMask, const QJsonArray &dialers) {
@@ -75,21 +55,6 @@ namespace {
             else inner.append(entry);
         }
         rebuildUdpMasks(finalmask, inner, noiseMask, dialers);
-    }
-
-    // Preserves other UDP masks (e.g. salamander, noise) and toggles the trailing intervalLocal udphop mask.
-    void setLocalUdpHopInFinalmask(QJsonObject &finalmask, bool enabled) {
-        QJsonArray inner;
-        QJsonArray dialers;
-        for (const auto &entry : finalmask.value(QStringLiteral("udp")).toArray()) {
-            const auto obj = entry.toObject();
-            const auto type = maskTypeLower(obj);
-            if (type == QLatin1String("udphop")) continue;
-            if (isDialerUdpMask(type)) dialers.append(entry);
-            else inner.append(entry);
-        }
-        if (enabled) dialers.append(makeLocalUdpHopMask());
-        rebuildUdpMasks(finalmask, inner, {}, dialers);
     }
 }
 
@@ -125,16 +90,6 @@ EditWireguard::EditWireguard(QWidget *parent) : QWidget(parent), ui(new Ui::Edit
         openFinalmaskEditor();
     });
 
-    connect(ui->rotate_local_port, &QCheckBox::toggled, this, [this](bool checked) {
-        if (checked) {
-            m_finalmask.remove(QStringLiteral("udp4"));
-            m_finalmask.remove(QStringLiteral("udp6"));
-        }
-        setLocalUdpHopInFinalmask(m_finalmask, checked);
-        syncFinalmaskUi();
-        if (form != nullptr) form->revalidate(ui->finalmask_edit);
-    });
-
     connect(ui->finalmask_edit, &QPushButton::clicked, this, [this] {
         openFinalmaskEditor();
     });
@@ -157,18 +112,15 @@ void EditWireguard::openFinalmaskEditor() {
 void EditWireguard::syncFinalmaskUi() {
     ui->finalmask_edit->setText(m_finalmask.isEmpty() ? tr("Not set") : tr("Edit (Set)"));
     const QSignalBlocker obfBlocker(ui->obfuscation);
-    const QSignalBlocker hopBlocker(ui->rotate_local_port);
     if (!m_finalmask.value(QStringLiteral("udp4")).toArray().isEmpty() ||
         !m_finalmask.value(QStringLiteral("udp6")).toArray().isEmpty()) {
         ui->obfuscation->setCurrentIndex(m_obfPresets.size() + 1);
-        ui->rotate_local_port->setChecked(false);
         return;
     }
     const auto udp = m_finalmask.value(QStringLiteral("udp")).toArray();
     QList<QJsonObject> noiseMasks;
     int lastNoiseIdx = -1;
     int firstDialerIdx = udp.size();
-    bool hasLocalUdpHop = false;
     for (int i = 0; i < udp.size(); ++i) {
         const auto obj = udp.at(i).toObject();
         const auto type = maskTypeLower(obj);
@@ -179,11 +131,7 @@ void EditWireguard::syncFinalmaskUi() {
         if (isDialerUdpMask(type) && firstDialerIdx == udp.size()) {
             firstDialerIdx = i;
         }
-        if (isLocalUdpHopMask(obj)) {
-            hasLocalUdpHop = true;
-        }
     }
-    ui->rotate_local_port->setChecked(hasLocalUdpHop);
     if (noiseMasks.isEmpty()) {
         ui->obfuscation->setCurrentIndex(0);
         return;
