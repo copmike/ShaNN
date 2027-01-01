@@ -1,6 +1,8 @@
 package xray
 
 import (
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -15,9 +17,12 @@ import (
 
 	appdns "github.com/xtls/xray-core/app/dns"
 	dnstypes "github.com/xtls/xray-core/app/dns/types"
+	"github.com/xtls/xray-core/app/proxyman"
 	routingsession "github.com/xtls/xray-core/app/router/session"
 	xnet "github.com/xtls/xray-core/common/net"
 	"github.com/xtls/xray-core/common/session"
+	"github.com/xtls/xray-core/transport/internet/finalmask/noise"
+	"golang.org/x/crypto/curve25519"
 	"golang.org/x/net/dns/dnsmessage"
 )
 
@@ -1042,6 +1047,345 @@ func TestTunFakeDnsDelegation(t *testing.T) {
 	}
 	if len(dirIPs) == 0 || dirIPs[0].String() != "10.20.30.40" {
 		t.Fatalf("expected direct IP 10.20.30.40, got %v", dirIPs)
+	}
+}
+
+func TestWireGuardAetherNoizeFinalmask(t *testing.T) {
+	// Valid 32-byte base64 WireGuard keys (dummy test values).
+	const (
+		secretKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+		publicKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+	)
+
+	presets := map[string]struct {
+		i1Exp       string
+		wantI1Bytes int
+		extraItems  string
+	}{
+		"light": {
+			i1Exp:       `<b 0d0a0d0a><t><r 8><b 2120220800000000000000560000003a0000001401010004030000080100000c00000000><b 0d0a0d0a><t><r 26>`,
+			wantI1Bytes: 86,
+			extraItems:  `{"rand": "48-190", "delay": "3"}, {"type": "exp", "packet": "<rc 24-48>", "delay": "6"}`,
+		},
+		"balanced": {
+			i1Exp:       `<b 0d0a0d0a><t><r 8><b 21202208000000000000005a0000003e0000001401010004030000080100000c00000000><b 0d0a0d0a><t><rc 30>`,
+			wantI1Bytes: 90,
+			extraItems:  `{"rand": "64-256", "delay": "2"}, {"type": "exp", "packet": "<b 504f5354><rd 10-20><rc 20-30>", "delay": "1"}, {"type": "exp", "packet": "<r 30-50>", "delay": "9"}`,
+		},
+		"firewall": {
+			i1Exp:       `<b 0d0a0d0a><t><r 8><b 21202208000000000000005e000000420000001401010004030000080100000c00000000><b 0d0a0d0a><t><rc 34>`,
+			wantI1Bytes: 94,
+			extraItems:  `{"rand": "64-300", "delay": "2"}, {"type": "exp", "packet": "<b 504f5354><c><rd 12-24><rc 24-36>", "delay": "1"}, {"type": "exp", "packet": "<b 474554><r 30-50>", "delay": "11"}`,
+		},
+		"gfw": {
+			i1Exp:       `<b 16030100><c><r 8><b 2120220800000000000000780000005c0000001401010004030000080100000c00000000><b 16030100><c><rc 60>`,
+			wantI1Bytes: 120,
+			extraItems:  `{"rand": "96-420", "delay": "1"}, {"type": "exp", "packet": "<b 0d0a0d0a><t><rd 20-40><rc 36-60>", "delay": "1"}, {"type": "exp", "packet": "<b 474554202f20485454502f312e31><rc 40-64>", "delay": "1"}, {"type": "exp", "packet": "<b 504f5354><c><r 64-110>", "delay": "1"}, {"type": "exp", "packet": "<rd 24-48><rc 32-56>", "delay": "17"}`,
+		},
+		"aggressive": {
+			i1Exp:       `<b 0d0a0d0a><t><r 8><b 212022080000000000000070000000540000001401010004030000080100000c00000000><b 0d0a0d0a><t><rc 52>`,
+			wantI1Bytes: 112,
+			extraItems:  `{"rand": "80-384", "delay": "1"}, {"type": "exp", "packet": "<b 504f5354><t><rd 15-30><rc 30-50>", "delay": "1"}, {"type": "exp", "packet": "<b 474554><rc 40-60>", "delay": "1"}, {"type": "exp", "packet": "<r 60-100>", "delay": "1"}, {"type": "exp", "packet": "<c><rd 20-40>", "delay": "13"}`,
+		},
+	}
+
+	for name, tc := range presets {
+		t.Run(name, func(t *testing.T) {
+			cfg := fmt.Sprintf(`{
+				"outbounds": [
+					{
+						"tag": "proxy",
+						"protocol": "wireguard",
+						"settings": {
+							"secretKey": %q,
+							"address": ["10.66.66.2/32"],
+							"mtu": 1420,
+							"noKernelTun": true,
+							"peers": [
+								{
+									"endpoint": "198.51.100.1:51820",
+									"publicKey": %q,
+									"keepAlive": 25
+								}
+							]
+						},
+						"streamSettings": {
+							"finalmask": {
+								"udp": [
+									{
+										"type": "noise",
+										"settings": {
+											"reset": "4",
+											"noise": [
+												{"type": "exp", "packet": %q, "delay": "5"},
+												%s
+											]
+										}
+									}
+								]
+							}
+						}
+					}
+				]
+			}`, secretKey, publicKey, tc.i1Exp, tc.extraItems)
+
+			if err := CheckXrayConfig(cfg); err != nil {
+				t.Fatalf("CheckXrayConfig(%s) failed: %v", name, err)
+			}
+			inst, err := CreateXrayInstance(cfg)
+			if err != nil {
+				t.Fatalf("CreateXrayInstance(%s) failed: %v", name, err)
+			}
+			_ = inst.Close()
+
+			// Verify the built noise mask emits an IKEv2 packet whose embedded total_length
+			// and sa_payload_length match the actual packet size.
+			parsed, err := buildConfig(cfg)
+			if err != nil {
+				t.Fatalf("buildConfig(%s) failed: %v", name, err)
+			}
+			senderRaw, err := parsed.Outbound[0].SenderSettings.GetInstance()
+			if err != nil {
+				t.Fatalf("SenderSettings.GetInstance(%s): %v", name, err)
+			}
+			sender := senderRaw.(*proxyman.SenderConfig)
+			if sender.StreamSettings == nil || len(sender.StreamSettings.Udpmasks) != 1 {
+				t.Fatalf("expected 1 UDP mask for %s", name)
+			}
+			maskRaw, err := sender.StreamSettings.Udpmasks[0].GetInstance()
+			if err != nil {
+				t.Fatalf("Udpmasks[0].GetInstance(%s): %v", name, err)
+			}
+			noiseCfg := maskRaw.(*noise.Config)
+
+			serverConn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("ListenPacket server: %v", err)
+			}
+			defer serverConn.Close()
+			clientRaw, err := net.ListenPacket("udp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("ListenPacket client: %v", err)
+			}
+			defer clientRaw.Close()
+
+			wrapped, err := noise.NewConnClient(noiseCfg, clientRaw)
+			if err != nil {
+				t.Fatalf("noise.NewConnClient(%s): %v", name, err)
+			}
+			if _, err := wrapped.WriteTo([]byte("wg-handshake-placeholder"), serverConn.LocalAddr()); err != nil {
+				t.Fatalf("wrapped.WriteTo(%s): %v", name, err)
+			}
+
+			_ = serverConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+			buf := make([]byte, 2048)
+			n, _, err := serverConn.ReadFrom(buf)
+			if err != nil {
+				t.Fatalf("ReadFrom i1(%s): %v", name, err)
+			}
+			if n != tc.wantI1Bytes {
+				t.Fatalf("%s i1 packet len = %d, want %d", name, n, tc.wantI1Bytes)
+			}
+			if gotTotal := int(binary.BigEndian.Uint32(buf[24:28])); gotTotal != n {
+				t.Fatalf("%s IKEv2 total_length = %d, want %d", name, gotTotal, n)
+			}
+			if gotSA := int(binary.BigEndian.Uint16(buf[30:32])); gotSA != n-28 {
+				t.Fatalf("%s IKEv2 sa_payload_length = %d, want %d", name, gotSA, n-28)
+			}
+		})
+	}
+}
+
+func deriveWGPub(t *testing.T, privB64 string) string {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(privB64)
+	if err != nil || len(raw) != 32 {
+		t.Fatalf("bad private key %q: %v", privB64, err)
+	}
+	pub, err := curve25519.X25519(raw, curve25519.Basepoint)
+	if err != nil {
+		t.Fatalf("X25519: %v", err)
+	}
+	return base64.StdEncoding.EncodeToString(pub)
+}
+
+func TestWireGuardSalamanderWithAetherNoizeEndToEnd(t *testing.T) {
+	// Precomputed valid Curve25519 keypairs (RFC 7748 test vectors / fixed test keys).
+	const (
+		serverPriv = "wN6V0kG3f3kG3f3kG3f3kG3f3kG3f3kG3f3kG3f3kFk="
+		clientPriv = "oN6V0kG3f3kG3f3kG3f3kG3f3kG3f3kG3f3kG3f3kFk="
+		password   = "g8tm9g2pf2hwyf14"
+	)
+
+	// Start a local TCP echo server that the WireGuard server routes traffic to.
+	echoLn, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("echo listen: %v", err)
+	}
+	defer echoLn.Close()
+	go func() {
+		for {
+			c, err := echoLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				buf := make([]byte, 64)
+				if n, err := conn.Read(buf); err == nil && n > 0 {
+					_, _ = conn.Write(buf[:n])
+				}
+			}(c)
+		}
+	}()
+
+	// Derive matching public keys using Go stdlib crypto/ecdh via Xray's wireguard curve.
+	serverPub := deriveWGPub(t, serverPriv)
+	clientPub := deriveWGPub(t, clientPriv)
+
+	noiseMask := `{
+		"type": "noise",
+		"settings": {
+			"reset": "4",
+			"noise": [
+				{"type": "exp", "packet": "<b 0d0a0d0a><t><r 8><b 21202208000000000000005a0000003e0000001401010004030000080100000c00000000><b 0d0a0d0a><t><rc 30>", "delay": "5"},
+				{"rand": "64-256", "delay": "2"},
+				{"type": "exp", "packet": "<b 504f5354><rd 10-20><rc 20-30>", "delay": "2"},
+				{"type": "exp", "packet": "<r 30-50>", "delay": "15"}
+			]
+		}
+	}`
+	udpHopMask := `{"type": "udphop", "settings": {"mode": "intervalLocal", "interval": "15-25"}}`
+
+	for _, tc := range []struct {
+		name           string
+		serverMasks    string
+		clientMasks    string
+	}{
+		{
+			name:        "server-salamander_client-salamander+noise",
+			serverMasks: fmt.Sprintf(`[{"type":"salamander","settings":{"password":%q}}]`, password),
+			clientMasks: fmt.Sprintf(`[{"type":"salamander","settings":{"password":%q}}, %s]`, password, noiseMask),
+		},
+		{
+			name:        "server-salamander_client-salamander+noise+udphop",
+			serverMasks: fmt.Sprintf(`[{"type":"salamander","settings":{"password":%q}}]`, password),
+			clientMasks: fmt.Sprintf(`[{"type":"salamander","settings":{"password":%q}}, %s, %s]`, password, noiseMask, udpHopMask),
+		},
+		{
+			name:        "both-salamander+noise",
+			serverMasks: fmt.Sprintf(`[{"type":"salamander","settings":{"password":%q}}, %s]`, password, noiseMask),
+			clientMasks: fmt.Sprintf(`[{"type":"salamander","settings":{"password":%q}}, %s]`, password, noiseMask),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Reserve ephemeral UDP port for WG server and TCP port for client SOCKS inbound.
+			udpProbe, err := net.ListenPacket("udp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("reserve udp port: %v", err)
+			}
+			wgPort := udpProbe.LocalAddr().(*net.UDPAddr).Port
+			_ = udpProbe.Close()
+
+			tcpProbe, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("reserve tcp port: %v", err)
+			}
+			socksPort := tcpProbe.Addr().(*net.TCPAddr).Port
+			_ = tcpProbe.Close()
+
+			serverCfg := fmt.Sprintf(`{
+				"inbounds": [{
+					"listen": "127.0.0.1",
+					"port": %d,
+					"protocol": "wireguard",
+					"tag": "wg-in",
+					"settings": {
+						"mtu": 1280,
+						"secretKey": %q,
+						"address": ["10.0.0.1/24"],
+						"peers": [{
+							"publicKey": %q,
+							"allowedIPs": ["10.0.0.2/32"]
+						}]
+					},
+					"streamSettings": {
+						"security": "none",
+						"finalmask": { "udp": %s }
+					}
+				}],
+				"outbounds": [{
+					"protocol": "freedom",
+					"tag": "direct",
+					"settings": {
+						"redirect": "127.0.0.1:%d",
+						"firewall": [{"action": "allow"}]
+					}
+				}]
+			}`, wgPort, serverPriv, clientPub, tc.serverMasks, echoLn.Addr().(*net.TCPAddr).Port)
+
+			serverInst, err := StartInstance(serverCfg, nil)
+			if err != nil {
+				t.Fatalf("StartInstance(server): %v", err)
+			}
+			defer func() { _ = serverInst.Close() }()
+
+			clientCfg := fmt.Sprintf(`{
+				"inbounds": [{
+					"listen": "127.0.0.1",
+					"port": %d,
+					"protocol": "dokodemo-door",
+					"settings": {
+						"address": "192.0.2.1",
+						"port": 80,
+						"network": "tcp"
+					}
+				}],
+				"outbounds": [{
+					"tag": "proxy",
+					"protocol": "wireguard",
+					"settings": {
+						"mtu": 1280,
+						"noKernelTun": true,
+						"secretKey": %q,
+						"address": ["10.0.0.2/32"],
+						"peers": [{
+							"endpoint": "127.0.0.1:%d",
+							"publicKey": %q,
+							"keepAlive": 5
+						}]
+					},
+					"streamSettings": {
+						"finalmask": { "udp": %s }
+					}
+				}]
+			}`, socksPort, clientPriv, wgPort, serverPub, tc.clientMasks)
+
+			clientInst, err := StartInstance(clientCfg, nil)
+			if err != nil {
+				t.Fatalf("StartInstance(client): %v", err)
+			}
+			defer func() { _ = clientInst.Close() }()
+
+			conn, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", socksPort), 5*time.Second)
+			if err != nil {
+				t.Fatalf("dial client inbound: %v", err)
+			}
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+			want := "hello-salamander-aethernoize"
+			if _, err := conn.Write([]byte(want)); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+			reply := make([]byte, len(want))
+			if _, err := conn.Read(reply); err != nil {
+				t.Fatalf("read: %v", err)
+			}
+			if string(reply) != want {
+				t.Fatalf("echo = %q, want %q", string(reply), want)
+			}
+		})
 	}
 }
 

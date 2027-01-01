@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QJsonObject>
 #include <QPointer>
 #include <QWidget>
 #include "profile_editor.h"
@@ -23,7 +24,12 @@ public:
     void bindValidation(Validation::Form &form) override;
 
 private:
+    void openFinalmaskEditor();
+    void syncFinalmaskUi();
+
     Ui::EditWireguard *ui;
     std::shared_ptr<Configs::Profile> ent;
     QPointer<Validation::Form> form;
+    QJsonObject m_finalmask;
+    QList<QJsonObject> m_obfPresets;
 };

@@ -2115,9 +2115,126 @@ namespace Configs {
         return object;
     }
 
-    QList<QPair<QString, QString>> XrayFinalMaskPresets()
+    QList<QPair<QString, QString>> XrayAetherNoizePresets()
     {
         return {
+            {QStringLiteral("AetherNoize: Light"),
+             QStringLiteral("{\n"
+                            "  \"udp\": [\n"
+                            "    {\n"
+                            "      \"type\": \"noise\",\n"
+                            "      \"settings\": {\n"
+                            "        \"reset\": \"4\",\n"
+                            "        \"noise\": [\n"
+                            "          {\"type\": \"exp\", \"packet\": \"<b 0d0a0d0a><t><r 8><b 2120220800000000000000560000003a0000001401010004030000080100000c00000000><b 0d0a0d0a><t><r 26>\", \"delay\": \"5\"},\n"
+                            "          {\"rand\": \"48-190\", \"delay\": \"3\"},\n"
+                            "          {\"rand\": \"48-190\", \"delay\": \"3\"},\n"
+                            "          {\"rand\": \"48-190\", \"delay\": \"3\"},\n"
+                            "          {\"type\": \"exp\", \"packet\": \"<rc 24-48>\", \"delay\": \"15\"}\n"
+                            "        ]\n"
+                            "      }\n"
+                            "    }\n"
+                            "  ]\n"
+                            "}")},
+            {QStringLiteral("AetherNoize: Balanced"),
+             QStringLiteral("{\n"
+                            "  \"udp\": [\n"
+                            "    {\n"
+                            "      \"type\": \"noise\",\n"
+                            "      \"settings\": {\n"
+                            "        \"reset\": \"4\",\n"
+                            "        \"noise\": [\n"
+                            "          {\"type\": \"exp\", \"packet\": \"<b 0d0a0d0a><t><r 8><b 21202208000000000000005a0000003e0000001401010004030000080100000c00000000><b 0d0a0d0a><t><rc 30>\", \"delay\": \"5\"},\n"
+                            "          {\"rand\": \"64-256\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"64-256\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"64-256\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"64-256\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"64-256\", \"delay\": \"2\"},\n"
+                            "          {\"type\": \"exp\", \"packet\": \"<b 504f5354><rd 10-20><rc 20-30>\", \"delay\": \"2\"},\n"
+                            "          {\"type\": \"exp\", \"packet\": \"<r 30-50>\", \"delay\": \"15\"}\n"
+                            "        ]\n"
+                            "      }\n"
+                            "    }\n"
+                            "  ]\n"
+                            "}")},
+            {QStringLiteral("AetherNoize: Firewall"),
+             QStringLiteral("{\n"
+                            "  \"udp\": [\n"
+                            "    {\n"
+                            "      \"type\": \"noise\",\n"
+                            "      \"settings\": {\n"
+                            "        \"reset\": \"4\",\n"
+                            "        \"noise\": [\n"
+                            "          {\"type\": \"exp\", \"packet\": \"<b 0d0a0d0a><t><r 8><b 21202208000000000000005e000000420000001401010004030000080100000c00000000><b 0d0a0d0a><t><rc 34>\", \"delay\": \"5\"},\n"
+                            "          {\"rand\": \"64-300\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"64-300\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"64-300\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"64-300\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"64-300\", \"delay\": \"2\"},\n"
+                            "          {\"type\": \"exp\", \"packet\": \"<b 504f5354><c><rd 12-24><rc 24-36>\", \"delay\": \"2\"},\n"
+                            "          {\"type\": \"exp\", \"packet\": \"<b 474554><r 30-50>\", \"delay\": \"15\"}\n"
+                            "        ]\n"
+                            "      }\n"
+                            "    }\n"
+                            "  ]\n"
+                            "}")},
+            {QStringLiteral("AetherNoize: GFW"),
+             QStringLiteral("{\n"
+                            "  \"udp\": [\n"
+                            "    {\n"
+                            "      \"type\": \"noise\",\n"
+                            "      \"settings\": {\n"
+                            "        \"reset\": \"4\",\n"
+                            "        \"noise\": [\n"
+                            "          {\"type\": \"exp\", \"packet\": \"<b 16030100><c><r 8><b 2120220800000000000000780000005c0000001401010004030000080100000c00000000><b 16030100><c><rc 60>\", \"delay\": \"5\"},\n"
+                            "          {\"rand\": \"96-420\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"96-420\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"96-420\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"96-420\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"96-420\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"96-420\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"96-420\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"96-420\", \"delay\": \"2\"},\n"
+                            "          {\"type\": \"exp\", \"packet\": \"<b 0d0a0d0a><t><rd 20-40><rc 36-60>\", \"delay\": \"2\"},\n"
+                            "          {\"type\": \"exp\", \"packet\": \"<b 474554202f20485454502f312e31><rc 40-64>\", \"delay\": \"2\"},\n"
+                            "          {\"type\": \"exp\", \"packet\": \"<b 504f5354><c><r 64-110>\", \"delay\": \"2\"},\n"
+                            "          {\"type\": \"exp\", \"packet\": \"<rd 24-48><rc 32-56>\", \"delay\": \"20\"}\n"
+                            "        ]\n"
+                            "      }\n"
+                            "    }\n"
+                            "  ]\n"
+                            "}")},
+            {QStringLiteral("AetherNoize: Aggressive"),
+             QStringLiteral("{\n"
+                            "  \"udp\": [\n"
+                            "    {\n"
+                            "      \"type\": \"noise\",\n"
+                            "      \"settings\": {\n"
+                            "        \"reset\": \"4\",\n"
+                            "        \"noise\": [\n"
+                            "          {\"type\": \"exp\", \"packet\": \"<b 0d0a0d0a><t><r 8><b 212022080000000000000070000000540000001401010004030000080100000c00000000><b 0d0a0d0a><t><rc 52>\", \"delay\": \"5\"},\n"
+                            "          {\"rand\": \"80-384\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"80-384\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"80-384\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"80-384\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"80-384\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"80-384\", \"delay\": \"2\"},\n"
+                            "          {\"rand\": \"80-384\", \"delay\": \"2\"},\n"
+                            "          {\"type\": \"exp\", \"packet\": \"<b 504f5354><t><rd 15-30><rc 30-50>\", \"delay\": \"2\"},\n"
+                            "          {\"type\": \"exp\", \"packet\": \"<b 474554><rc 40-60>\", \"delay\": \"2\"},\n"
+                            "          {\"type\": \"exp\", \"packet\": \"<r 60-100>\", \"delay\": \"2\"},\n"
+                            "          {\"type\": \"exp\", \"packet\": \"<c><rd 20-40>\", \"delay\": \"20\"}\n"
+                            "        ]\n"
+                            "      }\n"
+                            "    }\n"
+                            "  ]\n"
+                            "}")},
+        };
+    }
+
+    QList<QPair<QString, QString>> XrayFinalMaskPresets()
+    {
+        QList<QPair<QString, QString>> presets{
             {QStringLiteral("tlshello-0-len (0-104-1-0-0-114-1-1-11)"),
              QStringLiteral("{\n"
                             "  \"tcp\": [\n"
@@ -2175,6 +2292,8 @@ namespace Configs {
                             "  ]\n"
                             "}")},
         };
+        presets.append(XrayAetherNoizePresets());
+        return presets;
     }
 
     QList<QPair<QString, QString>> XrayCipherSuitePresets()

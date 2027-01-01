@@ -33,6 +33,7 @@ namespace Configs
         QStringList address;
         int mtu = 1420;
         int workers = 0;
+        QJsonObject finalmask;
 
         bool ParseFromLink(const QString& link) override;
         bool ParseFromJson(const QJsonObject& object) override;

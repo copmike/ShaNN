@@ -84,6 +84,7 @@ namespace Configs {
     inline QStringList XrayDialModePresets = {"", "oob.0", "oob.0,0", "ttl.10", "Decoy222.auto.chatgpt.com", "Decoy222.embed.chatgpt.com"};
     inline QStringList XrayCurvePreferencesPresets = {"", "X25519MLKEM768,X25519", "X25519", "CurveP256", "CurveP384", "CurveP521"};
     inline QStringList XrayHappyEyeballsSuccessDefinitions = {"tcpConnected", "tlsHandshakeComplete"};
+    QList<QPair<QString, QString>> XrayAetherNoizePresets();
     QList<QPair<QString, QString>> XrayFinalMaskPresets();
     QList<QPair<QString, QString>> XrayCipherSuitePresets();
     QList<QPair<QString, QString>> XrayFreedomClosePresets();

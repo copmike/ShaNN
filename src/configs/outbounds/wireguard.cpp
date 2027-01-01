@@ -8,6 +8,7 @@
 
 #include "include/configs/ParseDiagnostics.h"
 #include "include/configs/common/utils.h"
+#include "include/configs/common/xrayStreamSetting.h"
 #include "include/global/Utils.hpp"
 
 #include <limits>
@@ -122,6 +123,7 @@ namespace Configs {
         if (query.hasQueryItem("mtu")) mtu = queryVal(query, "mtu").toInt();
         if (query.hasQueryItem("reserved")) Checks::WireguardReserved(queryVal(query, "reserved"), &peer->reserved);
         if (query.hasQueryItem("keepalive")) peer->persistent_keepalive = queryVal(query, "keepalive");
+        finalmask = ReadLinkFinalmask(query);
         return !private_key.isEmpty() && !peer->public_key.isEmpty() && !peer->address.isEmpty();
     }
 
@@ -142,8 +144,13 @@ namespace Configs {
             if (const auto peers = settings["peers"].toArray(); !peers.isEmpty()) {
                 peer->ParseFromJson(peers.at(0).toObject());
             }
-            if (auto iface = object["streamSettings"].toObject()["sockopt"].toObject()["interface"].toString(); !iface.isEmpty()) {
+            const auto stream = object["streamSettings"].toObject();
+            if (auto iface = stream["sockopt"].toObject()["interface"].toString(); !iface.isEmpty()) {
                 bind_interface = iface;
+            }
+            if (stream["finalmask"].isObject()) {
+                finalmask = stream["finalmask"].toObject();
+                UpgradeXrayFinalmask(finalmask);
             }
             return true;
         }
@@ -152,6 +159,10 @@ namespace Configs {
         address = JsonStringList(object["address"], "address");
         if (const auto peers = object["peers"].toArray(); !peers.isEmpty()) {
             peer->ParseFromJson(peers.at(0).toObject());
+        }
+        if (object["finalmask"].isObject()) {
+            finalmask = object["finalmask"].toObject();
+            UpgradeXrayFinalmask(finalmask);
         }
         return true;
     }
@@ -174,6 +185,7 @@ namespace Configs {
             query.addQueryItem("reserved", res.join(','));
         }
         if (!peer->persistent_keepalive.isEmpty()) query.addQueryItem("keepalive", queryText(peer->persistent_keepalive));
+        if (!finalmask.isEmpty()) query.addQueryItem(QStringLiteral("fm"), queryLiteral(QJsonObject2QString(finalmask, true)));
         mergeUrlQuery(query, outbound::ExportToLink());
         if (!query.isEmpty()) url.setQuery(query);
         return url.toString(QUrl::FullyEncoded);
@@ -193,7 +205,9 @@ namespace Configs {
             {"settings", settings},
         };
         if (!name.isEmpty()) object["tag"] = name;
-        auto streamObj = WithXrayBindInterface(QJsonObject{}, bind_interface);
+        QJsonObject streamObj;
+        if (!finalmask.isEmpty()) streamObj["finalmask"] = finalmask;
+        streamObj = WithXrayBindInterface(streamObj, bind_interface);
         if (!streamObj.isEmpty()) object["streamSettings"] = streamObj;
         return object;
     }
@@ -208,6 +222,10 @@ namespace Configs {
     BuildResult wireguard::Build() {
         auto obj = ExportToJson();
         obj.remove("tag");
+        auto settings = obj["settings"].toObject();
+        // Always use Xray's userspace netstack; kernel TUN on Linux creates a wg interface without IPv4 routes and conflicts with TUN mode.
+        settings["noKernelTun"] = true;
+        obj["settings"] = settings;
         return {obj, ""};
     }
 
@@ -236,5 +254,6 @@ namespace Configs {
         if (auto msg = Checks::WireguardKeepalive(peer->persistent_keepalive); !msg.isEmpty()) {
             issues.append({Severity::Error, "keepAlive", msg, peer->persistent_keepalive});
         }
+        Checks::XrayFinalmask(issues, QStringLiteral("streamSettings.finalmask."), finalmask, false);
     }
 }
